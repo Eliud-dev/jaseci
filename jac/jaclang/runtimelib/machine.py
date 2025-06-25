@@ -59,6 +59,7 @@ from jaclang.runtimelib.constructs import (
     WalkerAnchor,
     WalkerArchetype,
 )
+from jaclang.runtimelib.gins import GinSThread
 from jaclang.runtimelib.memory import Memory, Shelf, ShelfStorage
 from jaclang.runtimelib.utils import (
     all_issubclass,
@@ -1556,6 +1557,11 @@ class JacUtils:
         JacMachine.program = jac_program
 
     @staticmethod
+    def attach_gins() -> None:
+        """Attach the Gins thread to the Jac machine state."""
+        JacMachine.gins = GinSThread()
+
+    @staticmethod
     def load_module(
         module_name: str, module: types.ModuleType, force: bool = False
     ) -> None:
@@ -1753,6 +1759,23 @@ class JacUtils:
         return future.result()
 
 
+class JacSmartAsserts:
+    """Jac Smart Asserts."""
+
+    @staticmethod
+    def smart_assert(
+        condition: bool,
+        e: AssertionError,
+        msg: Optional[str] = None,
+        condition_str: str = "",
+    ) -> None:
+        """Raise an AssertionError with enhanced traceback reporting if --gins is enabled."""
+        print(
+            "mtllm is not installed. Please install it with `pip install mtllm` to enable smart assert behavior."
+        )
+        raise e from None
+
+
 class JacMachineInterface(
     JacClassReferences,
     JacAccessValidation,
@@ -1763,6 +1786,7 @@ class JacMachineInterface(
     JacCmd,
     JacBasics,
     JacUtils,
+    JacSmartAsserts,
 ):
     """Jac Feature."""
 
@@ -1773,6 +1797,7 @@ class JacMachine(JacMachineInterface):
     loaded_modules: dict[str, types.ModuleType] = {}
     base_path_dir: str = os.getcwd()
     program: JacProgram = JacProgram()
+    gins: Optional[GinSThread] = None
     pool: ThreadPoolExecutor = ThreadPoolExecutor()
     exec_ctx: ExecutionContext = ExecutionContext()
 
