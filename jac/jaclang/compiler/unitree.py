@@ -434,6 +434,8 @@ class UniScopeNode(UniNode):
     ) -> Optional[Symbol]:
         """Link to symbol."""
         if node.sym:
+            # if node.sym_name == 'cos':
+            #     print(f"Using symbol {node.sym_name} with sym: {node.sym}")
             return node.sym
         if not sym_table:
             sym_table = node.sym_tab
@@ -1379,11 +1381,10 @@ class ModuleItem(AstSymbolNode):
         """Get import parent."""
         if (
             not self.parent
-            or not self.parent.parent
-            or not isinstance(self.parent.parent, Import)
+            or not isinstance(self.parent, Import)
         ):
             raise ValueError("Import parent not found. Not Possible.")
-        return self.parent.parent
+        return self.parent
 
     @property
     def from_mod_path(self) -> ModulePath:
@@ -3647,6 +3648,9 @@ class AtomTrailer(Expr):
             left = left.target
         if isinstance(left, AstSymbolNode):
             trag_list.insert(0, left)
+        elif isinstance(left, FuncCall):
+            if isinstance(left.target, AstSymbolNode):
+                trag_list.insert(0, left.target)
         return trag_list
 
 

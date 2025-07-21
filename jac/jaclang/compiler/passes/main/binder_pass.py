@@ -105,18 +105,23 @@ class BinderPass(UniPass):
             self.globals_stack.pop()
         super().exit_node(node)
 
+
     #########################################
     ## AtomTrailer and Symbol Chain Helpers ##
     #########################################
     def handle_symbol_chain(self, node: uni.AtomTrailer, operation: str) -> bool:
         """Handle symbol chains in AtomTrailer nodes."""
         attr_list = node.as_attr_list
+        # print([attr.unparse() for attr in attr_list])
         if not attr_list:
             return False
 
         first_obj = attr_list[0]
         first_obj_sym = self.cur_scope.lookup(first_obj.sym_name)
-
+        # print(f"first_obj.sym_name: {first_obj.sym_name} ")
+        if not self.ir_in.name == "builtins":
+            pass
+            # print(f"first_obj {first_obj.unparse()} sym: {first_obj_sym}")
         if not first_obj_sym:
             return False
 
@@ -128,6 +133,7 @@ class BinderPass(UniPass):
     def _handle_imported_chain(self, node: uni.AtomTrailer, operation: str) -> bool:
         """Handle chains that start with imported symbols."""
         try:
+            # print(f"Resolving import for chain: {node.unparse()}")
             self.resolve_import(node)
             return True
         except Exception:
@@ -146,14 +152,17 @@ class BinderPass(UniPass):
                 first_sym.add_use(attr_list[0].name_spec)
 
             for attr_node in attr_list[1:]:
+                # print(f"Resolving attribute '{attr_node.sym_name}' in chain")
                 if not current_sym_tab:
                     break
 
                 attr_sym = current_sym_tab.lookup(attr_node.sym_name)
                 if not attr_sym:
-                    # TODO # self.log_error(
-                    #     f"Could not resolve attribute '{attr_node.sym_name}' in chain"
-                    # )
+                    # print(f"Could not resolve attribute '{attr_node.sym_name}' in chain")
+                    # TODO # 
+                    self.log_error(
+                        f"Could not resolve attribute '{attr_node.sym_name}' in chain"
+                    )
                     return False
 
                 if operation == "define":
@@ -197,10 +206,27 @@ class BinderPass(UniPass):
     def enter_assignment(self, node: uni.Assignment) -> None:
         """Enter assignment node."""
         for target in node.target:
+            # if not self.ir_in.name == 'builtins':
+            #     print(f"Processing assignment target: {target}")
             self._process_assignment_target(target)
+        if node.value and self.ir_in.name != "builtins":
+            if isinstance(node.value, (uni.ListVal,uni.FuncCall,uni.DictVal,uni.TupleVal,uni.String,uni.Int,uni.Float,uni.Null,uni.Bool,uni.MultiString,uni.ListCompr)):
+                return
+            if isinstance(node.value, uni.AtomTrailer):
+                self.handle_symbol_chain(node.value, "use")
+            elif isinstance(node.value, uni.AstSymbolNode):
+                if self._handle_builtin_symbol(node.value.sym_name, node.value):
+                    return
+                self.handle_simple_symbol(node.value, "use")
+            else:
+                pass
+                # TODO
+                self.log_error("Function call target not valid")
 
     def _process_assignment_target(self, target: uni.Expr) -> None:
         """Process individual assignment target."""
+        # if not self.ir_in.name == 'builtins':
+        #     print(f"Processing assignment target: {target.unparse()}")
         if isinstance(target, uni.AtomTrailer):
             self.handle_symbol_chain(target, "define")
         elif isinstance(target, uni.AstSymbolNode):
@@ -208,7 +234,7 @@ class BinderPass(UniPass):
         else:
             pass
             # TODO
-            # self.log_error("Assignment target not valid")
+            self.log_error("Assignment target not valid")
 
     def enter_ability(self, node: uni.Ability) -> None:
         """Enter ability node and set up method context."""
@@ -243,7 +269,7 @@ class BinderPass(UniPass):
         except Exception:
             pass
             # TODO
-            # self.log_error(f"Error while setting up event context: {str(e)}")
+            self.log_error(f"Error while setting up event context: {str(e)}")
 
     def _setup_walker_context(self, node: uni.Ability) -> None:
         """Init 'here' for walker; link symbol table to parent."""
@@ -273,13 +299,55 @@ class BinderPass(UniPass):
         """Enter import statement."""
         if node.is_absorb:
             return None
-        for item in node.items:
-            if item.alias:
-                self.cur_scope.def_insert(
-                    item.alias, imported=True, single_decl="import"
+        # print('main mod is: ', self.prog.mod.main.name)
+        # print('self.ir_in: ', self.ir_in.name)
+        # print('node.from_loc: ', node.from_loc.unparse() if node.from_loc else 'None')
+        # print('2 ', self.prog.mod.main == self.ir_in)
+
+        if node.from_loc and self.prog.mod.main.source.file_path == self.ir_in.source.file_path:
+            parsed_mod = self._parse_and_link_module(
+                module_path=node.from_loc.resolve_relative_path(),
+                symbol=node,
+            )
+            if not parsed_mod:
+
+                self.log_error(
+                    f"Failed to parse and link module from import: {node.from_loc.resolve_relative_path()}"
                 )
-            else:
-                self.cur_scope.def_insert(item, imported=True)
+                return None
+            #link the from_loc module to the import
+            self.cur_scope.def_insert(
+                node.from_loc, imported=True, single_decl="import"
+            )
+
+            # print(f"Parsed module: {parsed_mod.name}")
+            for mod_item in node.items:
+                if mod_item.alias:
+                    # self.cur_scope.def_insert(
+                    #     mod_item.alias, imported=True, single_decl="import"
+                    # )
+                    mod_item.alias.name_spec._sym = parsed_mod.sym_tab.use_lookup(
+                        mod_item.name_spec.sym_name,
+                        sym_table=parsed_mod.sym_tab,
+                    )
+                else:
+                    self.cur_scope.use_lookup(
+                        mod_item.name_spec, sym_table=parsed_mod.sym_tab
+                    )
+                    # print(f"Importing {mod_item.name_spec.sym_name} from {parsed_mod.name}")
+                    # # exit()
+                    # print('checkkk> ', mod_item.name_spec.sym_name)
+                    # print('checkkk> ', mod_item.sym.decl)
+        else:
+            # print('else: ', node.unparse())
+            for item in node.items:
+                if item.alias:
+                    self.cur_scope.def_insert(
+                        item.alias, imported=True, single_decl="import"
+                    )
+                else:
+                    self.cur_scope.def_insert(item, imported=True)
+
 
     def enter_test(self, node: uni.Test) -> None:
         """Enter test node and add unittest methods."""
@@ -341,7 +409,7 @@ class BinderPass(UniPass):
         else:
             pass
             # TODO
-            # self.log_error("Function call target not valid")
+            self.log_error("Function call target not valid")
 
     ##################################
     ##    Comprehensions support    ##
@@ -377,7 +445,7 @@ class BinderPass(UniPass):
         else:
             pass
             # TODO
-            # self.log_error("Named target not valid")
+            self.log_error("Named target not valid")
 
     #####################
     ## Collecting uses ##
@@ -406,6 +474,23 @@ class BinderPass(UniPass):
         """Enter expression as item (for with statements)."""
         if node.alias:
             self._process_assignment_target(node.alias)
+
+    def enter_param_var(self, node: uni.ParamVar) -> None:
+        """Enter parameter variable."""
+        # add use for type_tag attr of ParamVar and hanlde atom trailer
+        # this if `node.type_tag` is for python as type is not mandatory  
+        if node.type_tag  and len(node.type_tag.kid)>=2 and isinstance(node.type_tag.kid[1], uni.AtomTrailer):
+            # print(f"ParamVar type_tag: {node.type_tag.unparse()}")
+            self.handle_symbol_chain(node.type_tag.kid[1], "use")
+        elif node.type_tag  and len(node.type_tag.kid)>=2 and isinstance(node.type_tag.kid[1], uni.AstSymbolNode):
+            if self._handle_builtin_symbol(node.type_tag.kid[1].sym_name, node.type_tag.kid[1]):
+                return
+            self.handle_simple_symbol(node.type_tag.kid[1], "use")
+        # add use for the name of ParamVar
+        if node.name_spec:
+            if self._handle_builtin_symbol(node.name_spec.sym_name, node.name_spec):
+                return
+            self.handle_simple_symbol(node.name_spec, "define")
 
     ############################
     ## Import Resolution Logic ##
@@ -444,18 +529,20 @@ class BinderPass(UniPass):
         import_node = self._find_import_for_symbol(first_obj_sym)
         if not import_node:
             # TODO
-            # self.log_error(
-            #     f"Could not find import statement for symbol '{first_obj_sym.sym_name}'"
-            # )
+            self.log_error(
+                f"Could not find import statement for symbol '{first_obj_sym.sym_name}'"
+            )
             return
 
         module_path = self._get_module_path_from_symbol(first_obj_sym)
         if not module_path:
             # TODO
-            # self.log_error("Could not resolve module path for import")
+            self.log_error("Could not resolve module path for import")
             return
 
         linked_module = self._parse_and_link_module(module_path, first_obj_sym)
+        # print(f"Linked module: {linked_module.__repr__()}")
+        # print('attr_list:', [attr.unparse() for attr in attr_list])
         if linked_module:
             self._link_attribute_chain(attr_list, first_obj_sym, linked_module)
 
@@ -490,27 +577,38 @@ class BinderPass(UniPass):
         """Link the full attribute chain by resolving each symbol."""
         current_symbol = first_symbol
         current_sym_table = current_module.sym_tab
-
+        # from icecream import ic
+        # ic(current_symbol)
+        # ic(current_sym_table)
         # Add use for the first symbol
         first_obj = attr_list[0]
-        current_symbol.add_use(first_obj)
+        # ic(first_obj)
+        current_symbol.add_use(first_obj.name_spec)
+        # print(current_symbol.decl)
+        # print(current_symbol.uses)
 
         # Iterate through remaining attributes in the chain
         for attr_node in attr_list[1:]:
+            # print(f"Resolving attribute '{attr_node.sym_name}' in chain")
             if not current_sym_table:
+                # print(f"Current symbol table is None, breaking chain resolution")
                 return
-
-            attr_symbol = current_sym_table.lookup(attr_node.sym_name)
+            attr_symbol = current_sym_table.use_lookup(attr_node.name_spec,sym_table=current_sym_table)
             if not attr_symbol:
-                # self.log_error(
-                #     f"Could not resolve attribute '{attr_node.sym_name}' in chain"
-                # )
+                # print(f"Could not resolve attribute '{attr_node.sym_name}' in chain")
+
+                self.log_error(
+                    f"Could not resolve attribute '{attr_node.sym_name}' in chain"
+                )
                 # TODO:
                 break
 
-            attr_symbol.add_use(attr_node)
+            # attr_symbol.add_use(attr_node)
+            # print(f"Linked attribute '{attr_node.sym_name}' to symbol '{current_symbol.sym_name}'")
             current_symbol = attr_symbol
             current_sym_table = current_symbol.symbol_table
+        # print(f"Final symbol in chain: {current_symbol.sym_name} with table {current_sym_table}")
+        # print(f"cur sym decl>> {current_symbol.decl}")
 
     # TODO:move this to Jac Program
     def _parse_and_link_module(
@@ -534,9 +632,9 @@ class BinderPass(UniPass):
 
             return parsed_module
 
-        except Exception:
+        except Exception as e:
             # TODO
-            # self.log_error(f"Failed to parse module '{module_path}': {str(e)}")
+            self.log_error(f"Failed to parse module '{module_path}': {str(e)}")
             return None
 
     def load_builtins(self) -> None:
@@ -570,6 +668,9 @@ class BinderPass(UniPass):
                 BinderPass(ir_in=mod, prog=self.prog)
 
         except Exception as e:
+            raise RuntimeError(
+                f"Failed to load builtins from {builtins_path}: {str(e)}"
+            ) from e
             self.log_error(f"Failed to load builtins: {str(e)}")
 
     def _is_builtin_symbol(self, symbol_name: str) -> bool:
