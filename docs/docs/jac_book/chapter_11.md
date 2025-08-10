@@ -1,532 +1,834 @@
-# Chapter 11: Advanced Object Spatial Operations
+# Chapter 11: Walkers as API Endpoints
+---
+In this chapter, we'll explore how Jac automatically transforms walkers into RESTful API endpoints with our **Jac Cloud** Plugin. Jac Cloud, is a revolutionary cloud platform that transforms your Jac programs into scalable web services without code changes. This means you can focus on building your application logic while Jac handles the HTTP details for you.
 
-Now that you understand basic walkers and abilities, let's explore advanced patterns that make Object-Spatial Programming truly powerful. This chapter covers sophisticated filtering, visit control, and traversal patterns using familiar social network examples.
 
-!!! topic "Advanced Graph Operations Philosophy"
-    Complex graph operations become intuitive when you move computation to data. Instead of loading entire datasets, walkers intelligently navigate only the relevant portions of your graph, making sophisticated queries both efficient and expressive.
+We'll build a simple shared notebook system that demonstrates automatic API generation, request handling, and parameter validation through a practical example.
 
-## Advanced Filtering
-
-Advanced filtering allows you to create sophisticated queries that combine multiple criteria, making complex graph searches simple and readable.
-
-!!! topic "Multi-Criteria Graph Queries"
-    Advanced filtering combines relationship traversal, node properties, and complex conditions to find exactly the data you need.
-
-### Property-Based Filtering
-
-!!! example "Finding Specific People"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        node Person {
-            has name: str;
-            has age: int;
-            has city: str;
-        }
-
-        edge FriendsWith {
-            has since: str;
-            has closeness: int; # 1-10 scale
-        }
-
-        with entry {
-            # Create a social network
-            alice = root ++> Person(name="Alice", age=25, city="NYC");
-            bob = root ++> Person(name="Bob", age=30, city="SF");
-            charlie = root ++> Person(name="Charlie", age=22, city="NYC");
-            diana = root ++> Person(name="Diana", age=28, city="LA");
-
-            # Create friendships
-            alice +>:FriendsWith(since="2020", closeness=8):+> bob;
-            alice +>:FriendsWith(since="2021", closeness=9):+> charlie;
-            bob +>:FriendsWith(since="2019", closeness=6):+> diana;
-
-            # Find all young people in NYC (age < 25)
-            nyc = [root-->(`?Person)](?city == "NYC");
-            print("People in NYC:");
-            for person in nyc {
-                print(f"  {person.name}, age {person.age}");
-            }
-            young_nyc = nyc(?age < 25);
-            print("Young people in NYC:");
-            for person in young_nyc {
-                print(f"  {person.name}, age {person.age}");
-            }
-
-            # Find Alice's close friends (closeness >= 8)
-            close_friends = [alice->:FriendsWith:closeness >= 8:->(`?Person)];
-            print(f"Alice's close friends:");
-            for friend in close_friends {
-                print(f"  {friend.name}");
-            }
-
-            # Find all friendships that started before 2021
-            old_friendships = [root->:FriendsWith:since < "2021":->];
-            print(f"Old friendships: {len(old_friendships)} found");
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        class Person:
-            def __init__(self, name: str, age: int, city: str):
-                self.name = name
-                self.age = age
-                self.city = city
-                self.friendships = []
-
-        class FriendsWith:
-            def __init__(self, person1: Person, person2: Person, since: str, closeness: int):
-                self.person1 = person1
-                self.person2 = person2
-                self.since = since
-                self.closeness = closeness
-                person1.friendships.append(self)
-                person2.friendships.append(self)
-
-        # Create a social network
-        alice = Person("Alice", 25, "NYC")
-        bob = Person("Bob", 30, "SF")
-        charlie = Person("Charlie", 22, "NYC")
-        diana = Person("Diana", 28, "LA")
-
-        # Create friendships
-        friendship1 = FriendsWith(alice, bob, "2020", 8)
-        friendship2 = FriendsWith(alice, charlie, "2021", 9)
-        friendship3 = FriendsWith(bob, diana, "2019", 6)
-
-        all_people = [alice, bob, charlie, diana]
-
-        # Find all young people in NYC (age < 25)
-        young_nyc = [p for p in all_people if p.age < 25 and p.city == "NYC"]
-        print("Young people in NYC:")
-        for person in young_nyc:
-            print(f"  {person.name}, age {person.age}")
-
-        # Find Alice's close friends (closeness >= 8)
-        close_friends = []
-        for friendship in alice.friendships:
-            if friendship.closeness >= 8:
-                friend = friendship.person2 if friendship.person1 == alice else friendship.person1
-                close_friends.append(friend)
-
-        print(f"\nAlice's close friends:")
-        for friend in close_friends:
-            print(f"  {friend.name}")
-
-        # Find all friendships that started before 2021
-        all_friendships = [friendship1, friendship2, friendship3]
-        old_friendships = [f for f in all_friendships if f.since < "2021"]
-        print(f"\nOld friendships: {len(old_friendships)} found")
-        ```
-
-### Complex Relationship Filtering
-
-!!! example "Multi-Hop Filtering"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        node Person {
-            has name: str;
-            has age: int;
-            has city: str;
-        }
-
-        edge FriendsWith {
-            has since: str;
-            has closeness: int; # 1-10 scale
-        }
-
-        with entry {
-            # Create extended family network
-            john = root ++> Person(name="John", age=45, city="NYC");
-            emma = root ++> Person(name="Emma", age=43, city="NYC");
-            alice = root ++> Person(name="Alice", age=20, city="SF");
-            bob = root ++> Person(name="Bob", age=18, city="NYC");
-
-            # Family relationships
-            john +>:FriendsWith(since="1995", closeness=10):+> emma;  # Married
-            [john[0], emma[0]] +>:FriendsWith(since="2004", closeness=10):+> alice;  # Parents
-            [john[0], emma[0]] +>:FriendsWith(since="2006", closeness=10):+> bob;    # Parents
-
-            # Find John's family members under 25
-            young_family = [john[0]->:FriendsWith:closeness == 10:->(`?Person)](?age < 25);
-            print("John's young family members:");
-            for person in young_family {
-                print(f"  {person.name}, age {person.age}");
-            }
-
-            # Find all people in NYC connected to John
-            nyc_connections = [john[0]->:FriendsWith:->(`?Person)](?city == "NYC");
-            print(f"John's NYC connections:");
-            for person in nyc_connections {
-                print(f"  {person.name}");
-            }
-
-            # Find friends of friends (2-hop connections)
-            friends_of_friends = [john[0]->:FriendsWith:->->:FriendsWith:->(`?Person)];
-            print(f"Friend of friends: {len(friends_of_friends)} found");
-            for person in friends_of_friends {
-                print(f"  {person.name}");
-            }
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        # Extended family network
-        john = Person("John", 45, "NYC")
-        emma = Person("Emma", 43, "NYC")
-        alice = Person("Alice", 20, "SF")
-        bob = Person("Bob", 18, "NYC")
-
-        # Family relationships
-        family_relationships = [
-            FriendsWith(john, emma, "1995", 10),  # Married
-            FriendsWith(john, alice, "2004", 10),  # Parent
-            FriendsWith(emma, alice, "2004", 10),  # Parent
-            FriendsWith(john, bob, "2006", 10),    # Parent
-            FriendsWith(emma, bob, "2006", 10)     # Parent
-        ]
-
-        all_people = [john, emma, alice, bob]
-
-        # Find John's family members under 25
-        john_connections = []
-        for friendship in john.friendships:
-            if friendship.closeness == 10:
-                connected_person = friendship.person2 if friendship.person1 == john else friendship.person1
-                john_connections.append(connected_person)
-
-        young_family = [p for p in john_connections if p.age < 25]
-        print("John's young family members:")
-        for person in young_family:
-            print(f"  {person.name}, age {person.age}")
-
-        # Find all people in NYC connected to John
-        nyc_connections = [p for p in john_connections if p.city == "NYC"]
-        print(f"\nJohn's NYC connections:");
-        for person in nyc_connections {
-            print(f"  {person.name}");
-        }
-
-        # Find friends of friends (simplified)
-        friends_of_friends = []
-        for direct_friend in john_connections:
-            for friendship in direct_friend.friendships:
-                indirect_friend = friendship.person2 if friendship.person1 == direct_friend else friendship.person1
-                if indirect_friend != john and indirect_friend not in john_connections:
-                    friends_of_friends.append(indirect_friend)
-
-        print(f"\nFriend of friends: {len(set(f.name for f in friends_of_friends))} found")
-        for person in set(friends_of_friends):
-            print(f"  {person.name}")
-        ```
-
-## Visit Patterns
-
-Visit patterns control how walkers traverse your graph. The most powerful feature is indexed visiting using `:0:`, `:1:`, etc., which controls the order of traversal.
-
-!!! topic "Controlling Walker Navigation"
-    Visit patterns let you control exactly how walkers move through your graph - whether breadth-first, depth-first, or custom ordering based on your needs.
-
-### Breadth-First vs Depth-First Traversal
-
-!!! example "BFS vs DFS Walker Behavior"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        node Person {
-            has name: str;
-            has level: int = 0;
-        }
-
-        edge ParentOf {}
-
-        walker BFSWalker {
-            can traverse with Person entry {
-                print(f"BFS visiting: {here.name} (level {here.level})");
-
-                # Visit children - default queue behavior (breadth-first)
-                children = [->:ParentOf:->(`?Person)];
-                for child in children {
-                    child.level = here.level + 1;
-                }
-                visit children;
-            }
-        }
-
-        walker DFSWalker {
-            can traverse with Person entry {
-                print(f"DFS visiting: {here.name} (level {here.level})");
-
-                # Visit children with :0: (stack behavior for depth-first)
-                children = [->:ParentOf:->(`?Person)];
-                for child in children {
-                    child.level = here.level + 1;
-                }
-                visit :0: children;
-            }
-        }
-
-        with entry {
-            # Create family tree
-            grandpa = root ++> Person(name="Grandpa");
-            dad = root ++> Person(name="Dad");
-            mom = root ++> Person(name="Mom");
-            child1 = root ++> Person(name="Alice");
-            child2 = root ++> Person(name="Bob");
-            grandchild = root ++> Person(name="Charlie");
-
-            # Create relationships
-            grandpa +>:ParentOf:+> dad;
-            grandpa +>:ParentOf:+> mom;
-            dad +>:ParentOf:+> child1;
-            mom +>:ParentOf:+> child2;
-            child1 +>:ParentOf:+> grandchild;
-
-            print("=== Breadth-First Search ===");
-            grandpa[0] spawn BFSWalker();
-
-            # Reset levels
-            all_people = [root-->(`?Person)];
-            for person in all_people {
-                person.level = 0;
-            }
-
-            print("\n=== Depth-First Search ===");
-            grandpa[0] spawn DFSWalker();
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        from collections import deque
-
-        class Person:
-            def __init__(self, name: str):
-                self.name = name
-                self.level = 0
-                self.children = []
-
-        class FamilyTraverser:
-            def bfs_traversal(self, start_person: Person):
-                queue = deque([start_person])
-                visited = set()
-
-                while queue:
-                    person = queue.popleft()
-                    if person in visited:
-                        continue
-
-                    visited.add(person)
-                    print(f"BFS visiting: {person.name} (level {person.level})")
-
-                    for child in person.children:
-                        if child not in visited:
-                            child.level = person.level + 1
-                            queue.append(child)
-
-            def dfs_traversal(self, person: Person, visited=None):
-                if visited is None:
-                    visited = set()
-
-                if person in visited:
-                    return
-
-                visited.add(person)
-                print(f"DFS visiting: {person.name} (level {person.level})")
-
-                for child in person.children:
-                    if child not in visited:
-                        child.level = person.level + 1
-                        self.dfs_traversal(child, visited)
-
-        # Create family tree
-        grandpa = Person("Grandpa")
-        dad = Person("Dad")
-        mom = Person("Mom")
-        child1 = Person("Alice")
-        child2 = Person("Bob")
-        grandchild = Person("Charlie")
-
-        # Create relationships
-        grandpa.children = [dad, mom]
-        dad.children = [child1]
-        mom.children = [child2]
-        child1.children = [grandchild]
-
-        traverser = FamilyTraverser()
-
-        print("=== Breadth-First Search ===")
-        traverser.bfs_traversal(grandpa)
-
-        # Reset levels
-        all_people = [grandpa, dad, mom, child1, child2, grandchild]
-        for person in all_people:
-            person.level = 0
-
-        print("\n=== Depth-First Search ===")
-        traverser.dfs_traversal(grandpa)
-        ```
-
-### Priority-Based Visiting
-
-!!! example "Custom Visit Ordering"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        node Person {
-            has name: str;
-            has priority: int;
-        }
-
-        edge ConnectedTo {
-            has strength: int;
-        }
-
-        walker PriorityWalker {
-            can visit_by_priority with Person entry {
-                print(f"Visiting: {here.name} (priority: {here.priority})");
-
-                # Get all connections
-                connections = [->:ConnectedTo:->(`?Person)];
-
-                if connections {
-                    print(f"  Found {len(connections)} connections");
-                    for conn in connections {
-                        print(f"    {conn.name} (priority: {conn.priority})");
-                    }
-
-                    # Visit highest priority first using :0:
-                    visit :0: connections;
-                }
-            }
-        }
-
-        with entry {
-            # Create network with different priorities
-            center = root ++> Person(name="Center", priority=5);
-            high_priority = root ++> Person(name="VIP", priority=10);
-            medium_priority = root ++> Person(name="Regular", priority=5);
-            low_priority = root ++> Person(name="Basic", priority=1);
-
-            # Create connections
-            center +>:ConnectedTo(strength=8):+> high_priority;
-            center +>:ConnectedTo(strength=5):+> medium_priority;
-            center +>:ConnectedTo(strength=3):+> low_priority;
-
-            print("=== Priority-Based Traversal ===");
-            center[0] spawn PriorityWalker();
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        class Person:
-            def __init__(self, name: str, priority: int):
-                self.name = name
-                self.priority = priority
-                self.connections = []
-
-        class ConnectedTo:
-            def __init__(self, person1: Person, person2: Person, strength: int):
-                self.strength = strength
-                person1.connections.append(person2)
-
-        class PriorityWalker:
-            def __init__(self):
-                self.visited = set()
-
-            def visit_by_priority(self, person: Person):
-                if person in self.visited:
-                    return
-
-                self.visited.add(person)
-                print(f"Visiting: {person.name} (priority: {person.priority})")
-
-                if person.connections:
-                    # Sort by priority (highest first)
-                    connections = sorted(
-                        [p for p in person.connections if p not in self.visited],
-                        key=lambda p: p.priority,
-                        reverse=True
-                    )
-
-                    print(f"  Found {len(connections)} connections")
-                    for conn in connections:
-                        print(f"    {conn.name} (priority: {conn.priority})")
-
-                    # Visit highest priority first
-                    for conn in connections:
-                        self.visit_by_priority(conn)
-
-        # Create network with different priorities
-        center = Person("Center", 5)
-        high_priority = Person("VIP", 10)
-        medium_priority = Person("Regular", 5)
-        low_priority = Person("Basic", 1)
-
-        # Create connections
-        ConnectedTo(center, high_priority, 8)
-        ConnectedTo(center, medium_priority, 5)
-        ConnectedTo(center, low_priority, 3)
-
-        print("=== Priority-Based Traversal ===")
-        walker = PriorityWalker()
-        walker.visit_by_priority(center)
-        ```
-
-## Best Practices
-
-!!! summary "Advanced Operation Guidelines"
-    - **Plan traversal depth**: Use depth limits to prevent infinite loops
-    - **Cache expensive calculations**: Store results in walker state
-    - **Use early returns**: Skip unnecessary processing with guards
-    - **Implement backtracking**: Remove items from paths when backtracking
-    - **Optimize filters**: Apply most selective filters first
-    - **Consider performance**: Use indexed visits for better control over traversal order
-
-## Key Takeaways
-
-!!! summary "What We've Learned"
-    **Advanced Filtering:**
-
-    - **Multi-criteria queries**: Combine node properties, edge attributes, and relationships
-    - **Complex conditions**: Use logical operators and nested filters
-    - **Property-based selection**: Filter based on node and edge properties
-    - **Relationship filtering**: Navigate specific types of connections
-
-    **Visit Patterns:**
-
-    - **Traversal control**: Direct how walkers move through the graph
-    - **Breadth vs depth**: Choose appropriate traversal strategy
-    - **Priority-based visiting**: Use indexed visits for custom ordering
-    - **Performance optimization**: Control traversal for better efficiency
-
-    **Advanced Techniques:**
-
-    - **Smart visiting patterns**: Enable conditional and multi-path exploration
-    - **Complex traversals**: Make advanced algorithms like recommendations simple
-    - **Walker state management**: Enable backtracking and path discovery
-    - **Performance considerations**: Optimize for large graph structures
-
-    **Practical Applications:**
-
-    - **Social network analysis**: Find friends of friends and connection patterns
-    - **Recommendation systems**: Discover related items through graph traversal
-    - **Path finding**: Navigate through complex relationship networks
-    - **Data analysis**: Extract insights from connected information
-
-!!! tip "Try It Yourself"
-    Master advanced operations by building:
-    - A recommendation engine using friend-of-friend patterns
-    - A family tree analyzer with complex relationship queries
-    - A social network explorer with priority-based traversal
-    - A pathfinding system using breadth-first search
-
-    Remember: Advanced operations enable sophisticated graph algorithms with simple, readable code!
+!!! info "What You'll Learn"
+    - Understanding Jac Cloud's scale-agnostic architecture
+    - Converting walkers into API endpoints automatically
+    - Deploying applications with zero configuration
+    - Managing persistence and state in the cloud
 
 ---
 
-*You've mastered advanced graph operations! Next, let's discover how walkers automatically become API endpoints.*
+## What is Jac Cloud?
+---
+Jac Cloud is a cloud-native execution environment designed specifically for Jac programs. It enables developers to write code once and run it anywhere - from local development to production-scale deployments - without any modifications.
+
+### Key Features
+- **Zero Code Changes**: Same code runs locally and in the cloud
+- **Automatic APIs**: Walkers become REST endpoints automatically
+- **Built-in Persistence**: Data storage handled transparently
+- **Instant Scaling**: Scale by increasing service replicas
+- **Developer Focus**: No infrastructure management needed
+
+
+## Quick Setup and Deployment
+---
+Let's start with a minimal weather API example and gradually enhance it throughout this chapter.
+
+### Installing Jac Cloud Plugin
+First, ensure you have the Jac Cloud plugin installed:
+
+```bash
+pip install jac-cloud
+```
+<br />
+
+### Simple Weather API Example
+Next, create a simple Jac program that contains a single **walker** that produces weather information based on a city name. This program creates a REST API endpoint that accepts a city name and returns the weather information. The walker has a property `city` which is automatically mapped to an expected request parameter in the request body.
+
+```jac
+# weather.jac - No manual API setup needed
+walker get_weather {
+    has city: str;
+
+    obj __specs__ {
+        static has auth: bool = False;
+    }
+
+    can get_weather_data with `root entry {
+        # Your weather logic here
+        weather_info = f"Weather in {self.city}: Sunny, 25°C";
+        report {"city": self.city, "weather": weather_info};
+    }
+}
+```
+<br />
+
+Let's unpack this example a bit:
+- The `walker` named `get_weather` is mapped to an API endpoint automatically, i.e., `/walker/get_weather`.
+- We did not specify any HTTP methods or request parameters explicitly, however, Jac Cloud automatically generates a POST endpoint that accepts a JSON request body with a `city` field.
+- The content type is automatically set to `application/json` for the request and response.
+- The response structure is also inferred from the `report` statement in the walker, ensuring consistency between request and response formats.
+
+
+
+### Deploying to Cloud
+To deploy your Jac program as a cloud service, use the `jac serve` command:
+
+```terminal
+$ jac serve weather_service.jac
+```
+<br />
+
+If the service have been deployed successfully, you will see output similar to this:
+```terminal
+INFO:     Started server process [26286]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+```
+
+Your walker is now automatically available as a REST API endpoint!
+
+To test the API, you can use `curl` or any HTTP client:
+
+```bash
+curl -X POST http://localhost:8000/walker/get_weather \
+  -H "Content-Type: application/json" \
+  -d '{"city": "New York"}'
+```
+<br />
+
+The response will be a JSON object containing the weather information.
+
+
+```json
+{
+    "returns": [
+        {
+            "city": "New York",
+            "weather": "Weather in New York: Sunny, 25°C"
+        }
+    ]
+}
+```
+
+### Authentication
+- Jac Cloud provides built-in support for authentication and authorization.
+- You can define authentication requirements using the `auth` property in the `__specs__` object.
+- By default, all walkers are private, but you can make them public by setting `auth: False`.
+- To learn more about authentication, see the [Jac Cloud Section of the Documentation](../learn/jac-cloud/introduction.md).
+
+
+
+## Going Beyond: Building a Shared Notebook API
+---
+Now that you've grasped the basics of Jac Cloud and automatic API generation through walkers, let's push further by building a more comprehensive example—a shared notebook system. This scenario demonstrates how Jac seamlessly handles complex API functionalities such as request-response mapping, parameter validation, data persistence, and multi-user permissions without extra overhead.
+
+### 1. Understanding the Shared Notebook API
+A shared notebook system allows multiple users to collaboratively create, view, update, and delete notes. The complexity here comes from managing shared resources, data consistency, permission checks, and state persistence. Jac simplifies this significantly.
+
+### 2. Core Components Explained
+#### Nodes (`Note`)
+A Jac program stores data persistently within nodes. Each `Note` node has fields like `title`, `content`, `author`, and timestamps or identifiers. Nodes persist across API calls, enabling long-term data storage without extra database management.
+
+```jac
+node Note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has id: str = "note_" + str(uuid.uuid4());
+}
+```
+
+### 3. CRUD Operations with Walkers
+For this simple notebook API, we will implement the two of the four basic CRUD operations: **Create** and **Read**. The other two operations, **Update** and **Delete**, can be added in a later section.
+
+- For the **Create** operation, we will implement a walker that accepts a note's title, content, and author, and creates a new `Note` node.
+- For the **Read** operation, we will implement a walker that retrieves all notes and returns their titles, authors, and IDs.
+
+### 4. Implementing the Create and Read Walkers
+We define the create walker as:
+```jac
+walker create_note {
+    has title: str;
+    has content: str;
+    has author: str;
+
+    can create_new_note with `root entry {
+        new_note = Note(
+            title=self.title,
+            content=self.content,
+            author=self.author
+        );
+        here ++> new_note;
+        report {"message": "Note created", "id": new_note.id};
+    }
+}
+```
+Jac Cloud instantly translates this walker into an HTTP POST endpoint (/walker/create_note). The JSON request body parameters (title, content, author) map directly to walker attributes which are used to instantiate a new `Note` node. Once the note is created, it is added to the current graph using the `here ++>` syntax, which appends the new node to the current context.
+
+The retrieve walker is defined as:
+```jac
+walker get_notes {
+    obj __specs__ {
+        static has auth: bool = False;
+    }
+
+    can fetch_all_notes with `root entry {
+        all_notes = [-->(`?Note)];
+        notes_data = [
+            {"id": n.id, "title": n.title, "author": n.author}
+            for n in all_notes
+        ];
+        report {"notes": notes_data, "total": len(notes_data)};
+    }
+}
+```
+This walker fetches all `Note` nodes and returns their IDs, titles, and authors in a structured JSON response. The `report` statement formats the output, which Jac Cloud automatically converts into a JSON response for the API consumer.
+
+### Putting It All Together
+Now we can combine these components into a single Jac program that serves as our shared notebook API.
+
+```jac
+import uuid;
+
+# notebook.jac - No manual API setup needed
+node Note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has created_at: str = "2024-01-15";
+    has id: str = "note_" + str(uuid.uuid4());
+}
+
+
+
+walker create_note {
+    has title: str;
+    has content: str;
+    has author: str;
+
+    obj __specs__ {
+        static has auth: bool = False;
+    }
+
+    can create_new_note with `root entry {
+        new_note = Note(
+            title=self.title,
+            content=self.content,
+            author=self.author
+        );
+
+        here ++> new_note;
+        report {"message": "Note created", "id": new_note.id};
+    }
+}
+
+walker get_notes {
+    obj __specs__ {
+        static has auth: bool = False;
+    }
+
+    can fetch_all_notes with `root entry {
+        all_notes = [-->(`?Note)];
+        notes_data = [
+            {"id": n.id, "title": n.title, "author": n.author}
+            for n in all_notes
+        ];
+        report {"notes": notes_data, "total": len(notes_data)};
+    }
+}
+```
+
+
+
+Deploy your notebook API:
+
+```bash
+jac serve simple_notebook.jac
+```
+
+We can now test the API using `curl` or any HTTP client via the POST method. The `create_note` walker will accept a JSON request body with `title`, `content`, and `author` fields, and return a response indicating the note was created.
+
+```bash
+curl -X POST http://localhost:8000/walker/create_note \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "My First Note",
+    "content": "This is a test note",
+    "author": "Alice"
+  }'
+```
+
+
+```json
+{
+    "returns": [
+        {
+            "status": "created",
+            "note": {
+                "title": "My First Note",
+                "author": "Alice"
+            }
+        }
+    ]
+}
+```
+
+To retrieve all notes, we can use the `get_notes` walker:
+
+```bash
+curl -X POST http://localhost:8000/walker/get_notes \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+### Convert to GET request
+To convert the `get_notes` walker to a GET request, we can simply change the walker `___specs__` to indicate that it can be accessed via a GET request. This is done by setting the `methods` attribute in the `__specs__` object.
+
+```jac
+walker get_notes {
+    obj __specs__ {
+        static has auth: bool = False;
+        static has methods: list = ["get"];
+    }
+
+    can fetch_all_notes with `root entry {
+        all_notes = [-->(`?Note)];
+        notes_data = [
+            {"id": n.id, "title": n.title, "author": n.author}
+            for n in all_notes
+        ];
+        report {"notes": notes_data, "total": len(notes_data)};
+    }
+}
+```
+
+The `get_notes` walker can now be accessed via a GET request at the endpoint `/walker/get_notes`.
+
+```bash
+curl -X GET http://localhost:8000/walker/get_notes \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+## Parameter Validation
+---
+Jac automatically validates request parameters based on walker attribute types. This eliminates manual validation code and ensures type safety.
+
+### Enhanced Notebook with Validation
+
+```jac
+# validated_notebook.jac
+node Note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has priority: int = 1;  # 1-5 priority level
+    has tags: list[str] = [];
+}
+
+walker create_note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has priority: int = 1;
+    has tags: list[str] = [];
+
+    obj __specs__ {
+        static has auth: bool = False;
+    }
+
+    can validate_and_create with `root entry {
+        # Jac automatically validates types before this runs
+
+        # Additional business logic validation
+        if len(self.title) < 3 {
+            report {"error": "Title must be at least 3 characters"};
+            return;
+        }
+
+        if self.priority < 1 or self.priority > 5 {
+            report {"error": "Priority must be between 1 and 5"};
+            return;
+        }
+
+        # Create note with validated data
+        new_note = Note(
+            title=self.title,
+            content=self.content,
+            author=self.author,
+            priority=self.priority,
+            tags=self.tags
+        );
+        here ++> new_note;
+
+        report {
+            "message": "Note created successfully",
+            "note_title": new_note.title,
+            "priority": new_note.priority
+        };
+    }
+}
+```
+If a request fails these validation checks, Jac returns an automatic HTTP 400 Bad Request response with the error details.
+
+### Testing Validation
+
+```bash
+# Valid request
+curl -X POST http://localhost:8000/walker/create_note \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Important Meeting",
+    "content": "Discuss project timeline",
+    "author": "Bob",
+    "priority": 3,
+    "tags": ["work", "meeting"]
+  }'
+
+# Invalid request - priority out of range
+curl -X POST http://localhost:8000/walker/create_note \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Test",
+    "content": "Test content",
+    "author": "Bob",
+    "priority": 10
+  }'
+```
+<br />
+!!! tip "Automatic Type Validation"
+    Jac validates types before your walker code runs. Invalid types return HTTP 400 automatically.
+
+
+
+## Expanding the Notebook API
+---
+Now that we've explored creating and retrieving notes through Jac walkers, let's delve deeper into the remaining CRUD operations—Update and Delete.
+
+### Understanding the Update Operation
+Walkers naturally map to REST operations, creating intuitive API patterns for common CRUD operations.
+
+The `update_note` walker facilitates modification of existing notes based on user inputs. This walker specifically identifies a note using its unique `note_id` and then conditionally updates provided fields.
+
+Here's how the update operation works:
+```jac
+walker update_note {
+    has note_id: str;
+    has title: str = "";
+    has content: str = "";
+    has priority: int = 0;
+
+    can modify_note with `root entry {
+        target_note = [-->(`?Note)](?id == self.note_id);
+
+        if target_note {
+            note = target_note[0];
+
+            # Conditionally update fields provided by user
+            if self.title {
+                note.title = self.title;
+            }
+            if self.content {
+                note.content = self.content;
+            }
+            if self.priority > 0 {
+                note.priority = self.priority;
+            }
+
+            report {"message": "Note updated", "id": note.id};
+        } else {
+            report {"error": "Note not found"};
+        }
+    }
+}
+```
+
+**Explanation**:
+
+- The walker receives an input `note_id` to find the target note.
+- To search for the note in the graph, it uses the filter feature that we discussed in the chapter 9, ```[-->(`?Note)](?id == self.note_id)```, which retrieves the note with the specified ID.
+- It uses conditional checks (`if self.title`, `if self.content`, `if self.priority`) to ensure only explicitly provided attributes are modified, thus avoiding unintended overwrites.
+- An informative message is reported back upon successful update or if the target note is not found.
+
+#### Example request to update a note:
+```bash
+curl -X POST http://localhost:8000/walker/update_note \
+  -H "Content-Type: application/json" \
+  -d '{"note_id": "note_123", "priority": 5, "content": "Updated content."}'
+```
+<br />
+
+### Understanding the Delete Operation
+The `delete_note` walker cleanly removes a note identified by its unique ID. It also ensures that the note and its associated graph connections are deleted, preventing orphaned data.
+
+Here's the delete walker:
+```jac
+walker delete_note {
+    has note_id: str;
+
+    can remove_note with `root entry {
+        target_note = [-->(`?Note)](?id == self.note_id);
+
+        if target_note {
+            note = target_note[0];
+            # Cleanly delete the node and its connections
+            del note;
+            report {"message": "Note deleted", "id": self.note_id};
+        } else {
+            report {"error": "Note not found"};
+        }
+    }
+}
+```
+#### Explanation:
+- The walker identifies the note using the provided `note_id`.
+- It ensures safe and complete deletion by removing both the node and any associated connections within the graph structure.
+- Clear feedback is given to the API user, indicating successful deletion or the absence of the note.
+
+### Example request to delete a note:
+```bash
+curl -X POST http://localhost:8000/walker/delete_note \
+  -H "Content-Type: application/json" \
+  -d '{"note_id": "note_123"}'
+```
+<br />
+
+### Putting It All Together
+
+
+```jac
+import from uuid { uuid4 }
+
+# complete_notebook.jac
+node Note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has priority: int = 1;
+    has created_at: str = "2024-01-15";
+    has id: str;
+}
+
+# CREATE - Add new note
+walker create_note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has priority: int = 1;
+
+    can add_note with `root entry {
+        new_note = Note(
+            title=self.title, content=self.content,
+            author=self.author, priority=self.priority,
+            id="note_" + str(uuid4())
+        );
+        here ++> new_note;
+        report {"message": "Note created", "id": new_note.id};
+    }
+}
+
+# READ - Get all notes
+walker list_notes {
+    can get_all_notes with `root entry {
+        all_notes = [-->(`?Note)];
+        report {
+            "notes": [
+                {
+                    "id": n.id,
+                    "title": n.title,
+                    "author": n.author,
+                    "priority": n.priority
+                }
+                for n in all_notes
+            ],
+            "total": len(all_notes)
+        };
+    }
+}
+
+# READ - Get specific note
+walker get_note {
+    has note_id: str;
+
+    can fetch_note with `root entry {
+        target_note = [-->(`?Note)](?id == self.note_id);
+
+        if target_note {
+            note = target_note[0];
+            report {
+                "note": {
+                    "id": note.id,
+                    "title": note.title,
+                    "content": note.content,
+                    "author": note.author,
+                    "priority": note.priority
+                }
+            };
+        } else {
+            report {"error": "Note not found"};
+        }
+    }
+}
+
+# UPDATE - Modify note
+walker update_note {
+    has note_id: str;
+    has title: str = "";
+    has content: str = "";
+    has priority: int = 0;
+
+    can modify_note with `root entry {
+        target_note = [-->(`?Note)](?id == self.note_id);
+
+        if target_note {
+            note = target_note[0];
+
+            # Update only provided fields
+            if self.title {
+                note.title = self.title;
+            }
+            if self.content {
+                note.content = self.content;
+            }
+            if self.priority > 0 {
+                note.priority = self.priority;
+            }
+
+            report {"message": "Note updated", "id": note.id};
+        } else {
+            report {"error": "Note not found"};
+        }
+    }
+}
+
+# DELETE - Remove note
+walker delete_note {
+    has note_id: str;
+
+    can remove_note with `root entry {
+        target_note = [-->(`?Note)](?id == self.note_id);
+
+        if target_note {
+            note = target_note[0];
+            # Delete the node and its connections
+            del note;
+            report {"message": "Note deleted", "id": self.note_id};
+        } else {
+            report {"error": "Note not found"};
+        }
+    }
+}
+```
+
+### API Usage Examples
+
+```bash
+# Create a note
+curl -X POST http://localhost:8000/walker/create_note \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Shopping List", "content": "Milk, Bread, Eggs", "author": "Alice"}'
+
+# List all notes
+curl -X POST http://localhost:8000/walker/list_notes \
+  -H "Content-Type: application/json" \
+  -d '{}'
+
+# Get specific note (replace with actual ID)
+curl -X POST http://localhost:8000/walker/get_note \
+  -H "Content-Type: application/json" \
+  -d '{"note_id": "note_123"}'
+
+# Update a note
+curl -X POST http://localhost:8000/walker/update_note \
+  -H "Content-Type: application/json" \
+  -d '{"note_id": "note_123", "priority": 5}'
+
+# Delete a note
+curl -X POST http://localhost:8000/walker/delete_note \
+  -H "Content-Type: application/json" \
+  -d '{"note_id": "note_123"}'
+```
+
+## Shared Notebook with Permissions
+---
+Let's add basic permission checking to demonstrate multi-user patterns:
+
+
+```jac
+import from uuid { uuid4 }
+
+# shared_notebook.jac
+node Note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has shared_with: list[str] = [];
+    has is_public: bool = false;
+    has id: str;
+}
+
+walker create_shared_note {
+    has title: str;
+    has content: str;
+    has author: str;
+    has shared_with: list[str] = [];
+    has is_public: bool = false;
+
+    can create_note with `root entry {
+        new_note = Note(
+            title=self.title,
+            content=self.content,
+            author=self.author,
+            shared_with=self.shared_with,
+            is_public=self.is_public,
+            id="note_" + str(uuid4())
+        );
+        here ++> new_note;
+
+        report {
+            "message": "Shared note created",
+            "id": new_note.id,
+            "shared_with": len(self.shared_with),
+            "is_public": self.is_public
+        };
+    }
+}
+
+walker get_user_notes {
+    has user: str;
+
+    can fetch_accessible_notes with `root entry {
+        all_notes = [-->(`?Note)];
+        accessible_notes = [];
+
+        for note in all_notes {
+            # User can access if they're the author, note is public,
+            # or they're in the shared_with list
+            if (note.author == self.user or
+                note.is_public or
+                self.user in note.shared_with) {
+                accessible_notes.append({
+                    "id": note.id,
+                    "title": note.title,
+                    "author": note.author,
+                    "is_mine": note.author == self.user
+                });
+            }
+        }
+
+        report {
+            "user": self.user,
+            "notes": accessible_notes,
+            "count": len(accessible_notes)
+        };
+    }
+}
+
+walker share_note {
+    has note_id: str;
+    has user: str;
+    has share_with: str;
+
+    can add_share_permission with `root entry {
+        target_note = [-->(`?Note)](?id == self.note_id);
+
+        if target_note {
+            note = target_note[0];
+
+            # Only author can share
+            if note.author == self.user {
+                if self.share_with not in note.shared_with {
+                    note.shared_with.append(self.share_with);
+                }
+
+                report {
+                    "message": f"Note shared with {self.share_with}",
+                    "shared_with": note.shared_with
+                };
+            } else {
+                report {"error": "Only author can share notes"};
+            }
+        } else {
+            report {"error": "Note not found"};
+        }
+    }
+}
+```
+
+### Testing Shared Notebook
+
+```bash
+# Create a shared note
+curl -X POST http://localhost:8000/walker/create_shared_note \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Team Meeting Notes",
+    "content": "Discussed project milestones",
+    "author": "Alice",
+    "shared_with": ["Bob", "Charlie"],
+    "is_public": false
+  }'
+
+# Get notes for a user
+curl -X POST http://localhost:8000/walker/get_user_notes \
+  -H "Content-Type: application/json" \
+  -d '{"user": "Bob"}'
+
+# Share note with another user
+curl -X POST http://localhost:8000/walker/share_note \
+  -H "Content-Type: application/json" \
+  -d '{
+    "note_id": "note_123",
+    "user": "Alice",
+    "share_with": "David"
+  }'
+```
+
+## Best Practices
+---
+- **Use descriptive walker names**: Names become part of your API surface
+- **Validate input early**: Check parameters before processing
+- **Provide clear error messages**: Help API consumers understand failures
+- **Keep walkers focused**: Each walker should have a single responsibility
+- **Use consistent response formats**: Standardize success and error responses
+- **Document with types**: Type annotations serve as API documentation
+
+## Key Takeaways
+---
+**Automatic API Generation:**
+
+- **Zero configuration**: Walkers become REST endpoints without setup
+- **Type-safe parameters**: Request validation handled automatically
+- **Natural REST patterns**: CRUD operations map intuitively to walker semantics
+- **Instant deployment**: Deploy APIs with a single command
+
+**Request/Response Handling:**
+
+- **JSON mapping**: Request bodies automatically map to walker attributes
+- **Response formatting**: Walker reports become structured JSON responses
+- **Parameter validation**: Type system validates requests before execution
+- **Error handling**: Built-in patterns for graceful error responses
+
+**Shared Data Applications:**
+
+- **Persistent nodes**: Data survives between API requests
+- **Graph operations**: Complex data relationships handled naturally
+- **User permissions**: Implement access control with business logic
+- **Multi-user patterns**: Support shared and private data seamlessly
+
+**Development Benefits:**
+
+- **Focus on logic**: No HTTP handling, routing, or serialization code
+- **Type safety**: Compile-time validation for API contracts
+- **Rapid iteration**: Changes take effect immediately
+- **Scale-ready**: Same code works from development to production
+
+!!! tip "Try It Yourself"
+    Build sophisticated APIs by adding:
+    - Authentication and user sessions
+    - File upload and processing capabilities
+    - Real-time notifications and webhooks
+    - Integration with external services
+
+    Remember: Every walker you create automatically becomes an API endpoint when deployed!
+
+---
+
+*Ready to learn about persistent data? Continue to [Chapter 13: Persistence and the Root Node](chapter_13.md)!*

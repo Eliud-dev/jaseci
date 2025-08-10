@@ -1,735 +1,451 @@
-# Chapter 10: Walkers and Abilities
+# Chapter 10: Advanced Object Spatial Operations
+---
+Now that you understand basic walkers and abilities, let's explore advanced patterns that make Object-Spatial Programming truly powerful. This chapter covers sophisticated filtering, visit control, and traversal patterns using familiar social network examples.
 
-Walkers are the heart of Object-Spatial Programming - they are mobile computational entities that traverse your graph and execute code at each location. Combined with abilities, they enable reactive, event-driven programming where computation happens exactly where and when it's needed.
 
-!!! topic "Mobile Computation Philosophy"
-    Unlike traditional functions that operate on data passed to them, walkers travel to where data lives, making computation truly spatial and enabling powerful distributed processing patterns.
+> Complex graph operations become intuitive when you move computation to data. Instead of loading entire datasets, walkers intelligently navigate only the relevant portions of your graph, making sophisticated queries both efficient and expressive.
 
-## Walker Creation
+## Advanced Filtering
+---
+In earlier chapters, we explored how to navigate and filter nodes based on type and attributes, as well as how to filter edges by type and metadata. These foundational operations enable us to traverse structured graphs intelligently. In this section, we’ll take those concepts further by applying them to a real-world-inspired scenario: a social graph that models people and their relationships.
 
-!!! topic "What are Walkers?"
-    Walkers are special objects that can move through your graph, carrying state and executing abilities when they encounter different types of nodes and edges.
 
-### Basic Walker Declaration
+### Usecase: Advanced Filtering in Social Networks
 
-!!! example "Simple Walker"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        # Simple walker for visiting nodes
-        walker MessageDelivery {
-            has message: str;
-            has delivery_count: int = 0;
-            has visited_locations: list[str] = [];
+### Modeling Relationships with Attributes
+We define a simple `Person` node type, representing individuals in a network:
 
-            # Regular methods work like normal
-            def get_status() -> str {
-                return f"Delivered {self.delivery_count} messages to {len(self.visited_locations)} locations";
-            }
+```jac
+node Person {
+    has name: str;
+    has age: int;
+    has city: str;
+}
+```
+And a custom edge type `FriendsWith`, representing social or family ties. This edge includes:
+- `since`: the year the relationship began
+- `closeness`: an integer score (1–10) to reflect relationship strength
+
+```jac
+edge FriendsWith {
+    has since: str;
+    has closeness: int;  # 1–10 scale
+}
+```
+These edge attributes allow us to represent not just connections, but contextual strength and history—a key part of reasoning over real-world graphs.
+
+### Building the Graph
+We construct a small family network, establishing strong (`closeness = 10`) `FriendsWith` edges between parents and children:
+
+```jac
+with entry {
+    # Create extended family network
+    john = root ++> Person(name="John", age=45, city="NYC");
+    emma = root ++> Person(name="Emma", age=43, city="NYC");
+    alice = root ++> Person(name="Alice", age=20, city="SF");
+    bob = root ++> Person(name="Bob", age=18, city="NYC");
+
+    # Family relationships
+    john +>:FriendsWith(since="1995", closeness=10):+> emma;
+    [john[0], emma[0]] +>:FriendsWith(since="2004", closeness=10):+> alice;
+    [john[0], emma[0]] +>:FriendsWith(since="2006", closeness=10):+> bob;
+```
+
+### Query 1: Filtering by Edge and Node Attributes
+Let’s find all of John’s close family members under the age of 25. We’ll filter for:
+
+- `FriendsWith` **edges with** `closeness == 10`
+- `Person` **nodes where** `age < 25`
+
+```jac
+    young_family = [john[0]->:FriendsWith:closeness == 10:->(`?Person)](?age < 25);
+    print("John's young family members:");
+    for person in young_family {
+        print(f"  {person.name}, age {person.age}");
+    }
+```
+This combines edge filtering and post-traversal node filtering to answer a nuanced question: *Which people closely connected to John are young?*
+
+### Query 2: Location-Based Filtering
+Next, we want to find all people connected to John who currently live in **New York City**. This time, we don’t care about edge closeness—we’re only filtering the **target nodes**:
+
+```jac
+    nyc_connections = [john[0]->:FriendsWith:->(`?Person)](?city == "NYC");
+    print(f"John's NYC connections:");
+    for person in nyc_connections {
+        print(f"  {person.name}");
+    }
+```
+This is a great example of layered filtering, where edge traversal is followed by node-level projection.
+
+### Query 3: Friends of Friends
+Finally, we can go one step further and perform a 2-hop traversal, discovering John’s extended social network:
+
+```jac
+    friends_of_friends = [john[0]->:FriendsWith:->->:FriendsWith:->(`?Person)];
+    print(f"Friend of friends: {len(friends_of_friends)} found");
+    for person in friends_of_friends {
+        print(f"  {person.name}");
+    }
+}
+```
+This query:
+- Starts at John
+- Follows one FriendsWith edge
+- Then follows another from the intermediate person
+- Collects any resulting people
+This is equivalent to saying: “Show me who my friends are connected to,” and lays the foundation for building more advanced features like social distance estimation, recommendation systems, or community clustering.
+
+### Putting It All Together
+Here’s the complete code for our advanced filtering example:
+
+```jac
+node Person {
+    has name: str;
+    has age: int;
+    has city: str;
+}
+
+edge FriendsWith {
+    has since: str;
+    has closeness: int; # 1-10 scale
+}
+
+with entry {
+    # Create extended family network
+    john = root ++> Person(name="John", age=45, city="NYC");
+    emma = root ++> Person(name="Emma", age=43, city="NYC");
+    alice = root ++> Person(name="Alice", age=20, city="SF");
+    bob = root ++> Person(name="Bob", age=18, city="NYC");
+
+    # Family relationships
+    john +>:FriendsWith(since="1995", closeness=10):+> emma;  # Married
+    [john[0], emma[0]] +>:FriendsWith(since="2004", closeness=10):+> alice;  # Parents
+    [john[0], emma[0]] +>:FriendsWith(since="2006", closeness=10):+> bob;    # Parents
+
+    # Find John's family members under 25
+    young_family = [john[0]->:FriendsWith:closeness == 10:->(`?Person)](?age < 25);
+    print("John's young family members:");
+    for person in young_family {
+        print(f"  {person.name}, age {person.age}");
+    }
+
+    # Find all people in NYC connected to John
+    nyc_connections = [john[0]->:FriendsWith:->(`?Person)](?city == "NYC");
+    print(f"John's NYC connections:");
+    for person in nyc_connections {
+        print(f"  {person.name}");
+    }
+
+    # Find friends of friends (2-hop connections)
+    friends_of_friends = [john[0]->:FriendsWith:->->:FriendsWith:->(`?Person)];
+    print(f"Friend of friends: {len(friends_of_friends)} found");
+    for person in friends_of_friends {
+        print(f"  {person.name}");
+    }
+}
+```
+<br />
+
+```terminal
+$ jac run foaf.jac
+
+John's young family members:
+  Alice, age 20
+  Bob, age 18
+John's NYC connections:
+  Emma
+  Bob
+Friend of friends: 2 found
+  Alice
+  Bob
+
+```
+
+## Traversal Strategies: BFS and DFS with Walkers
+---
+In previous sections, we focused on how to filter nodes and edges during traversal. Now, we turn our attention to how the graph is actually traversed—that is, the order in which nodes are visited.
+
+Two classic traversal strategies are:
+
+- Breadth-First Search (BFS): visits all immediate neighbors before going deeper.
+- Depth-First Search (DFS): dives deep along one path before backtracking.
+
+In Jac, we can control traversal behavior explicitly through walker design, particularly by modifying how the `visit` command consumes nodes.
+
+Let’s walk through an example that compares BFS and DFS in a family tree graph.
+
+### The Graph: A Family Tree
+
+We define a simple `Person` node with a `name` and a `level` attribute. The level indicates how far the node is from the root node in terms of generations.
+
+```jac
+node Person {
+    has name: str;
+    has level: int = 0;
+}
+
+edge ParentOf {}
+```
+We then construct a simple family tree with `ParentOf` edges connecting generations.
+
+### BFS: Level-by-Level Traversal
+In our `BFSWalker`, the traversal is performed using default queue semantics. This means that all neighbors at the current level are visited before any of their children:
+
+```jac
+walker BFSWalker {
+    can traverse with Person entry {
+        print(f"BFS visiting: {here.name} (level {here.level})");
+
+        children = [->:ParentOf:->(`?Person)];
+        for child in children {
+            child.level = here.level + 1;
         }
+        visit children;  # Queue-based order (breadth-first)
+    }
+}
+```
 
-        with entry {
-            # Create walker instance (but don't activate it yet)
-            messenger = MessageDelivery(message="Hello from the principal!");
+### DFS: Deep Dive Traversal
+In contrast, the `DFSWalker` uses the `:0:` modifier in the `visit` statement, which causes the walker to treat the visit list as a stack, resulting in depth-first behavior:
 
-            # Check initial state
-            print(f"Initial status: {messenger.get_status()}");
+```jac
+walker DFSWalker {
+    can traverse with Person entry {
+        print(f"DFS visiting: {here.name} (level {here.level})");
+
+        children = [->:ParentOf:->(`?Person)];
+        for child in children {
+            child.level = here.level + 1;
         }
-        ```
-        </div>
-    === "Python"
-        ```python
-        class MessageDelivery:
-            def __init__(self, message: str):
-                self.message = message
-                self.delivery_count = 0
-                self.visited_locations = []
+        visit :0: children;  # Stack-based order (depth-first)
+    }
+}
+```
 
-            def get_status(self) -> str:
-                return f"Delivered {self.delivery_count} messages to {len(self.visited_locations)} locations"
+### Running the Walkers
+We create a simple family tree and spawn both walkers to see how they traverse the graph:
+```jac
+with entry {
+    # Create family tree
+    grandpa = root ++> Person(name="Grandpa");
+    dad = root ++> Person(name="Dad");
+    mom = root ++> Person(name="Mom");
+    child1 = root ++> Person(name="Alice");
+    child2 = root ++> Person(name="Bob");
+    grandchild = root ++> Person(name="Charlie");
 
-        class Student:
-            def __init__(self, name: str):
-                self.name = name
-                self.messages = []
+    # Create relationships
+    grandpa +>:ParentOf:+> dad;
+    grandpa +>:ParentOf:+> mom;
+    dad +>:ParentOf:+> child1;
+    mom +>:ParentOf:+> child2;
+    child1 +>:ParentOf:+> grandchild;
 
-        class Teacher:
-            def __init__(self, name: str, subject: str):
-                self.name = name
-                self.subject = subject
+    print("=== Breadth-First Search ===");
+    grandpa[0] spawn BFSWalker();
 
-        if __name__ == "__main__":
-            # Create messenger instance
-            messenger = MessageDelivery(message="Hello from the principal!")
+    # Reset levels
+    all_people = [root-->(`?Person)];
+    for person in all_people {
+        person.level = 0;
+    }
 
-            # Check initial state
-            print(f"Initial status: {messenger.get_status()}")
-        ```
+    print("=== Depth-First Search ===");
+    grandpa[0] spawn DFSWalker();
+}
+```
 
-## Ability Definitions and Triggers
+```terminal
+$ jac run family_tree.jac
+=== Breadth-First Search ===
+BFS visiting: Grandpa (level 0)
+BFS visiting: Dad (level 1)
+BFS visiting: Mom (level 1)
+BFS visiting: Alice (level 2)
+BFS visiting: Bob (level 2)
+BFS visiting: Charlie (level 3)
+=== Depth-First Search ===
+DFS visiting: Grandpa (level 0)
+DFS visiting: Dad (level 1)
+DFS visiting: Alice (level 2)
+DFS visiting: Charlie (level 3)
+DFS visiting: Mom (level 1)
+DFS visiting: Bob (level 2)
+```
 
-!!! topic "Event-Driven Execution"
-    Abilities are methods that execute automatically when certain events occur during graph traversal. They create reactive, context-aware behavior.
+## Visit Patterns
+---
+Visit patterns control how walkers traverse your graph. The most powerful feature is indexed visiting using `:0:`, `:1:`, etc., which controls the order of traversal.
 
-### Entry and Exit Abilities
 
-!!! example "Basic Abilities"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        # Basic classroom nodes
-        node Student {
-            has name: str;
-            has messages: list[str] = [];
+Visit patterns let you control exactly how walkers move through your graph - whether breadth-first, depth-first, or custom ordering based on your needs.
+
+### Breadth-First vs Depth-First Traversal
+
+```jac
+node Person {
+    has name: str;
+    has level: int = 0;
+}
+
+edge ParentOf {}
+
+walker BFSWalker {
+    can traverse with Person entry {
+        print(f"BFS visiting: {here.name} (level {here.level})");
+
+        # Visit children - default queue behavior (breadth-first)
+        children = [->:ParentOf:->(`?Person)];
+        for child in children {
+            child.level = here.level + 1;
         }
+        visit children;
+    }
+}
 
-        node Teacher {
-            has name: str;
-            has subject: str;
+walker DFSWalker {
+    can traverse with Person entry {
+        print(f"DFS visiting: {here.name} (level {here.level})");
+
+        # Visit children with :0: (stack behavior for depth-first)
+        children = [->:ParentOf:->(`?Person)];
+        for child in children {
+            child.level = here.level + 1;
         }
+        visit :0: children;
+    }
+}
 
-        walker MessageDelivery {
-            has message: str;
-            has delivery_count: int = 0;
-            has visited_locations: list[str] = [];
+with entry {
+    # Create family tree
+    grandpa = root ++> Person(name="Grandpa");
+    dad = root ++> Person(name="Dad");
+    mom = root ++> Person(name="Mom");
+    child1 = root ++> Person(name="Alice");
+    child2 = root ++> Person(name="Bob");
+    grandchild = root ++> Person(name="Charlie");
 
-            # Entry ability - triggered when entering any Student
-            can deliver_to_student with Student entry {
-                print(f"Delivering message to student {here.name}");
-                here.messages.append(self.message);
-                self.delivery_count += 1;
-                self.visited_locations.append(here.name);
-            }
+    # Create relationships
+    grandpa +>:ParentOf:+> dad;
+    grandpa +>:ParentOf:+> mom;
+    dad +>:ParentOf:+> child1;
+    mom +>:ParentOf:+> child2;
+    child1 +>:ParentOf:+> grandchild;
 
-            # Entry ability - triggered when entering any Teacher
-            can deliver_to_teacher with Teacher entry {
-                print(f"Delivering message to teacher {here.name} ({here.subject})");
-                # Teachers just acknowledge the message
-                print(f"  {here.name} says: 'Message received!'");
-                self.delivery_count += 1;
-                self.visited_locations.append(here.name);
-            }
+    print("=== Breadth-First Search ===");
+    grandpa[0] spawn BFSWalker();
 
-            # Exit ability - triggered when leaving any node
-            can log_visit with entry {
-                node_type = type(here).__name__;
-                print(f"  Visited {node_type}");
-            }
-        }
+    # Reset levels
+    all_people = [root-->(`?Person)];
+    for person in all_people {
+        person.level = 0;
+    }
 
-        with entry {
-            # Create simple classroom
-            alice = root ++> Student(name="Alice");
-            bob = root ++> Student(name="Bob");
-            ms_smith = root ++> Teacher(name="Ms. Smith", subject="Math");
+    print("=== Depth-First Search ===");
+    grandpa[0] spawn DFSWalker();
+}
+```
 
-            # Create and activate messenger
-            messenger = MessageDelivery(message="School assembly at 2 PM");
 
-            # Spawn walker on Alice - this activates it
-            alice[0] spawn messenger;
+### Priority-Based Visiting
 
-            # Check Alice's messages
-            print(f"Alice's messages: {alice[0].messages}");
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        class MessageDelivery:
-            def __init__(self, message: str):
-                self.message = message
-                self.delivery_count = 0
-                self.visited_locations = []
+```jac
+node Person {
+    has name: str;
+    has priority: int;
+}
 
-            def deliver_to_student(self, student):
-                print(f"Delivering message to student {student.name}")
-                student.messages.append(self.message)
-                self.delivery_count += 1
-                self.visited_locations.append(student.name)
+edge ConnectedTo {
+    has strength: int;
+}
 
-            def deliver_to_teacher(self, teacher):
-                print(f"Delivering message to teacher {teacher.name} ({teacher.subject})")
-                print(f"  {teacher.name} says: 'Message received!'")
-                self.delivery_count += 1
-                self.visited_locations.append(teacher.name)
+walker PriorityWalker {
+    can visit_by_priority with Person entry {
+        print(f"Visiting: {here.name} (priority: {here.priority})");
 
-            def visit_node(self, node):
-                node_type = type(node).__name__
-                print(f"  Visited {node_type}")
+        # Get all connections
+        connections = [->:ConnectedTo:->(`?Person)];
 
-                # Manually check type and call appropriate method
-                if isinstance(node, Student):
-                    self.deliver_to_student(node)
-                elif isinstance(node, Teacher):
-                    self.deliver_to_teacher(node)
-
-        if __name__ == "__main__":
-            # Create simple classroom
-            alice = Student("Alice")
-            bob = Student("Bob")
-            ms_smith = Teacher("Ms. Smith", "Math")
-
-            # Create and use messenger manually
-            messenger = MessageDelivery("School assembly at 2 PM")
-
-            # Manually visit nodes (simulating walker spawn)
-            messenger.visit_node(alice)
-
-            # Check Alice's messages
-            print(f"Alice's messages: {alice.messages}")
-        ```
-
-## Walker Spawn and Visit
-
-!!! topic "Graph Traversal"
-    Walkers move through graphs using `spawn` (to start) and `visit` (to continue to connected nodes). This enables complex traversal patterns with simple syntax.
-
-### Basic Traversal Patterns
-
-!!! example "Classroom Message Delivery"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        # Basic classroom nodes
-        node Student {
-            has name: str;
-            has messages: list[str] = [];
-        }
-
-        node Teacher {
-            has name: str;
-            has subject: str;
-        }
-
-        walker MessageDelivery {
-            has message: str;
-            has delivery_count: int = 0;
-            has visited_locations: list[str] = [];
-
-            # Entry ability - triggered when entering any Student
-            can deliver_to_student with Student entry {
-                print(f"Delivering message to student {here.name}");
-                here.messages.append(self.message);
-                self.delivery_count += 1;
-                self.visited_locations.append(here.name);
-            }
-
-            # Entry ability - triggered when entering any Teacher
-            can deliver_to_teacher with Teacher entry {
-                print(f"Delivering message to teacher {here.name} ({here.subject})");
-                # Teachers just acknowledge the message
-                print(f"  {here.name} says: 'Message received!'");
-                self.delivery_count += 1;
-                self.visited_locations.append(here.name);
-            }
-
-            # Exit ability - triggered when leaving any node
-            can log_visit with entry {
-                node_type = type(here).__name__;
-                print(f"  Visited {node_type}");
-            }
-        }
-
-        edge InClass {
-            has room: str;
-        }
-
-        walker ClassroomMessenger {
-            has announcement: str;
-            has rooms_visited: set[str] = {};
-            has people_reached: int = 0;
-
-            can deliver_student with Student entry {
-                print(f" Student {here.name}: {self.announcement}");
-                self.people_reached += 1;
-
-                # Continue to connected nodes
-                visit [-->];
-            }
-
-            can deliver_teacher with Teacher entry {
-                print(f" Teacher {here.name}: {self.announcement}");
-                self.people_reached += 1;
-
-                # Continue to connected nodes
-                visit [-->];
-            }
-
-            can track_room with InClass entry {
-                room = here.room;
-                if room not in self.rooms_visited {
-                    self.rooms_visited.add(room);
-                    print(f" Now in {room}");
-                }
-            }
-
-            can summarize with Student exit {
-                # Only report once at the end
-                if len([-->]) == 0 {  # At a node with no outgoing connections
-                    print(f" Delivery complete!");
-                    print(f"   People reached: {self.people_reached}");
-                    print(f"   Rooms visited: {list(self.rooms_visited)}");
-                }
-            }
-        }
-
-        with entry {
-            # Create classroom structure
-            alice = root ++> Student(name="Alice");
-            bob = root ++> Student(name="Bob");
-            charlie = root ++> Student(name="Charlie");
-            ms_jones = root ++> Teacher(name="Ms. Jones", subject="Science");
-
-            # Connect them in the same classroom
-            alice +>:InClass(room="Room 101"):+> bob;
-            bob +>:InClass(room="Room 101"):+> charlie;
-            charlie +>:InClass(room="Room 101"):+> ms_jones;
-
-            # Send a message through the classroom
-            messenger = ClassroomMessenger(announcement="Fire drill in 5 minutes");
-            alice[0] spawn messenger;
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        class InClass:
-            def __init__(self, from_node, to_node, room: str):
-                self.from_node = from_node
-                self.to_node = to_node
-                self.room = room
-
-        class ClassroomMessenger:
-            def __init__(self, announcement: str):
-                self.announcement = announcement
-                self.rooms_visited = set()
-                self.people_reached = 0
-                self.visited_nodes = set()
-
-            def deliver_to_student(self, student):
-                print(f" Student {student.name}: {self.announcement}")
-                self.people_reached += 1
-
-            def deliver_to_teacher(self, teacher):
-                print(f" Teacher {teacher.name}: {self.announcement}")
-                self.people_reached += 1
-
-            def track_room(self, edge):
-                if edge.room not in self.rooms_visited:
-                    self.rooms_visited.add(edge.room)
-                    print(f"   Now in {edge.room}")
-
-            def visit_network(self, node, connections):
-                # Avoid infinite loops
-                if node in self.visited_nodes:
-                    return
-
-                self.visited_nodes.add(node)
-
-                # Process current node
-                if isinstance(node, Student):
-                    self.deliver_to_student(node)
-                elif isinstance(node, Teacher):
-                    self.deliver_to_teacher(node)
-
-                # Visit connected nodes
-                for edge in connections.get(node, []):
-                    self.track_room(edge)
-                    self.visit_network(edge.to_node, connections)
-
-                # Check if we're at the end
-                if not connections.get(node, []):
-                    print(f" Delivery complete!")
-                    print(f"   People reached: {self.people_reached}")
-                    print(f"   Rooms visited: {list(self.rooms_visited)}")
-
-        if __name__ == "__main__":
-            # Create classroom structure
-            alice = Student("Alice")
-            bob = Student("Bob")
-            charlie = Student("Charlie")
-            ms_jones = Teacher("Ms. Jones", "Science")
-
-            # Create connections manually
-            connections = {
-                alice: [InClass(alice, bob, "Room 101")],
-                bob: [InClass(bob, charlie, "Room 101")],
-                charlie: [InClass(charlie, ms_jones, "Room 101")],
-                ms_jones: []
-            }
-
-            # Send message through classroom
-            messenger = ClassroomMessenger("Fire drill in 5 minutes")
-            messenger.visit_network(alice, connections)
-        ```
-
-### Advanced Traversal Control
-
-!!! example "Selective Message Delivery"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        import random;
-
-        node Student {
-            has name: str;
-            has grade_level: int;
-            has messages: list[str] = [];
-        }
-
-        edge StudyGroup {
-            has subject: str;
-        }
-
-        walker AttendanceChecker {
-            has present_students: list[str] = [];
-            has absent_students: list[str] = [];
-            has max_checks: int = 5;
-            has checks_done: int = 0;
-
-            can check_attendance with Student entry {
-                self.checks_done += 1;
-
-                # Simulate checking if student is present (random for demo)
-                is_present = random.choice([True, False]);
-
-                if is_present {
-                    print(f"{here.name} is present");
-                    self.present_students.append(here.name);
-                } else {
-                    print(f"{here.name} is absent");
-                    self.absent_students.append(here.name);
-                }
-
-                # Control flow based on conditions
-                if self.checks_done >= self.max_checks {
-                    print(f"Reached maximum checks ({self.max_checks})");
-                    self.report_final();
-                    disengage;  # Stop the walker
-                }
-
-                # Skip if no more connections
-                connections = [-->];
-                if not connections {
-                    print("No more students to check");
-                    self.report_final();
-                    disengage;
-                }
-
-                # Continue to next student
-                visit [-->];
+        if connections {
+            print(f"  Found {len(connections)} connections");
+            for conn in connections {
+                print(f"    {conn.name} (priority: {conn.priority})");
             }
 
-            def report_final() -> None {
-                print(f" Attendance Report:");
-                print(f"   Present: {self.present_students}");
-                print(f"   Absent: {self.absent_students}");
-                print(f"   Total checked: {self.checks_done}");
-            }
+            # Visit highest priority first using :0:
+            visit :0: connections;
         }
+    }
+}
 
-        with entry {
-            # Create a chain of students
-            alice = root ++> Student(name="Alice", grade_level=9);
-            bob = alice ++> Student(name="Bob", grade_level=9);
-            charlie = bob ++> Student(name="Charlie", grade_level=9);
-            diana = charlie ++> Student(name="Diana", grade_level=9);
-            eve = diana ++> Student(name="Eve", grade_level=9);
+with entry {
+    # Create network with different priorities
+    center = root ++> Person(name="Center", priority=5);
+    high_priority = root ++> Person(name="VIP", priority=10);
+    medium_priority = root ++> Person(name="Regular", priority=5);
+    low_priority = root ++> Person(name="Basic", priority=1);
 
-            # Start attendance check
-            checker = AttendanceChecker(max_checks=3);
-            alice[0] spawn checker;
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        class StudyGroup:
-            def __init__(self, from_node, to_node, subject: str):
-                self.from_node = from_node
-                self.to_node = to_node
-                self.subject = subject
+    # Create connections
+    center +>:ConnectedTo(strength=8):+> high_priority;
+    center +>:ConnectedTo(strength=5):+> medium_priority;
+    center +>:ConnectedTo(strength=3):+> low_priority;
 
-        class Student:
-            def __init__(self, name: str, grade_level: int):
-                self.name = name
-                self.grade_level = grade_level
-                self.messages = []
+    print("=== Priority-Based Traversal ===");
+    center[0] spawn PriorityWalker();
+}
+```
 
-        class GradeSpecificMessenger:
-            def __init__(self, message: str, target_grade: int):
-                self.message = message
-                self.target_grade = target_grade
-                self.delivered_to = []
-                self.visited = set()
-
-            def visit_student(self, student, connections):
-                if student in self.visited:
-                    return
-
-                self.visited.add(student)
-
-                if student.grade_level == self.target_grade:
-                    print(f"Delivering to {student.name} (Grade {student.grade_level}): {self.message}")
-                    student.messages.append(self.message)
-                    self.delivered_to.append(student.name)
-                else:
-                    print(f"Skipping {student.name} (Grade {student.grade_level}) - not target grade")
-
-                # Visit connected students
-                for edge in connections.get(student, []):
-                    print(f"  Moving through {edge.subject} study group")
-                    self.visit_student(edge.to_node, connections)
-
-                # Report if at end
-                if not connections.get(student, []):
-                    print(f" Delivery Summary:")
-                    print(f"   Target: Grade {self.target_grade} students")
-                    print(f"   Message: '{self.message}'")
-                    print(f"   Delivered to: {self.delivered_to}")
-
-        if __name__ == "__main__":
-            # Create multi-grade study network
-            alice = Student("Alice", 9)
-            bob = Student("Bob", 10)
-            charlie = Student("Charlie", 9)
-            diana = Student("Diana", 11)
-
-            # Create connections
-            connections = {
-                alice: [StudyGroup(alice, bob, "Math")],
-                bob: [StudyGroup(bob, charlie, "Science")],
-                charlie: [StudyGroup(charlie, diana, "History")],
-                diana: []
-            }
-
-            # Send grade-specific message
-            messenger = GradeSpecificMessenger(
-                "Grade 9 field trip permission slips due Friday!",
-                9
-            )
-
-            messenger.visit_student(alice, connections)
-
-            # Check who got the message
-            print(f"Alice's messages: {alice.messages}")
-            print(f"Bob's messages: {bob.messages}")
-            print(f"Charlie's messages: {charlie.messages}")
-        ```
-
-## Walker Control Flow
-
-!!! topic "Traversal Control"
-    Walkers can control their movement through the graph using special statements like `visit` and `disengage`.
-
-### Controlling Walker Behavior
-
-!!! example "Smart Walker Control"
-    === "Jac"
-        <div class="code-block">
-        ```jac
-        node Student {
-            has name: str;
-            has grade_level: int;
-        }
-
-        walker AttendanceChecker {
-            has present_students: list[str] = [];
-            has absent_students: list[str] = [];
-            has max_checks: int = 5;
-            has checks_done: int = 0;
-
-            can check_attendance with Student entry {
-                self.checks_done += 1;
-
-                # Simulate checking if student is present (random for demo)
-                import random;
-                is_present = random.choice([True, False]);
-
-                if is_present {
-                    print(f"{here.name} is present");
-                    self.present_students.append(here.name);
-                } else {
-                    print(f"{here.name} is absent");
-                    self.absent_students.append(here.name);
-                }
-
-                # Control flow based on conditions
-                if self.checks_done >= self.max_checks {
-                    print(f"Reached maximum checks ({self.max_checks})");
-                    self.report_final();
-                    disengage;  # Stop the walker
-                }
-
-                # Skip if no more connections
-                connections = [-->];
-                if not connections {
-                    print("No more students to check");
-                    self.report_final();
-                    disengage;
-                }
-
-                # Continue to next student
-                visit [-->];
-            }
-
-            def report_final() -> None {
-                print(f" Attendance Report:");
-                print(f"   Present: {self.present_students}");
-                print(f"   Absent: {self.absent_students}");
-                print(f"   Total checked: {self.checks_done}");
-            }
-        }
-
-        with entry {
-            # Create a chain of students
-            alice = root ++> Student(name="Alice", grade_level=9);
-            bob = alice ++> Student(name="Bob", grade_level=9);
-            charlie = bob ++> Student(name="Charlie", grade_level=9);
-            diana = charlie ++> Student(name="Diana", grade_level=9);
-            eve = diana ++> Student(name="Eve", grade_level=9);
-
-            # Start attendance check
-            checker = AttendanceChecker(max_checks=3);
-            alice[0] spawn checker;
-        }
-        ```
-        </div>
-    === "Python"
-        ```python
-        import random
-
-        class AttendanceChecker:
-            def __init__(self, max_checks: int = 5):
-                self.present_students = []
-                self.absent_students = []
-                self.max_checks = max_checks
-                self.checks_done = 0
-                self.should_stop = False
-
-            def check_student(self, student, connections):
-                if self.should_stop:
-                    return
-
-                self.checks_done += 1
-
-                # Simulate checking if student is present
-                is_present = random.choice([True, False])
-
-                if is_present:
-                    print(f" {student.name} is present")
-                    self.present_students.append(student.name)
-                else:
-                    print(f" {student.name} is absent")
-                    self.absent_students.append(student.name)
-
-                # Control flow based on conditions
-                if self.checks_done >= self.max_checks:
-                    print(f" Reached maximum checks ({self.max_checks})")
-                    self.report_final()
-                    return  # Stop checking
-
-                # Continue to next student if available
-                next_students = connections.get(student, [])
-                if not next_students:
-                    print(" No more students to check")
-                    self.report_final()
-                    return
-
-                # Visit next student
-                for next_student in next_students:
-                    self.check_student(next_student, connections)
-
-            def report_final(self):
-                print(f" Attendance Report:")
-                print(f"   Present: {self.present_students}")
-                print(f"   Absent: {self.absent_students}")
-                print(f"   Total checked: {self.checks_done}")
-
-        if __name__ == "__main__":
-            # Create a chain of students
-            alice = Student("Alice", 9)
-            bob = Student("Bob", 9)
-            charlie = Student("Charlie", 9)
-            diana = Student("Diana", 9)
-            eve = Student("Eve", 9)
-
-            # Create connections (linear chain)
-            connections = {
-                alice: [bob],
-                bob: [charlie],
-                charlie: [diana],
-                diana: [eve],
-                eve: []
-            }
-
-            # Start attendance check
-            checker = AttendanceChecker(max_checks=3)
-            checker.check_student(alice, connections)
-        ```
-
-## Key Concepts Summary
-
-!!! summary "Walker and Ability Fundamentals"
-    - **Walkers** are mobile computational entities that traverse graphs
-    - **Abilities** are event-driven methods that execute automatically during traversal
-    - **Entry abilities** trigger when a walker arrives at a node
-    - **Exit abilities** trigger when a walker leaves a node
-    - **Spawn** activates a walker at a specific starting location
-    - **Visit** moves a walker to connected nodes
-    - **Disengage** stops a walker's execution
 
 ## Best Practices
+---
 
-!!! summary "Walker Design Guidelines"
-    - **Keep abilities focused**: Each ability should have a single, clear purpose
-    - **Use descriptive names**: Make it clear what each walker and ability does
-    - **Handle edge cases**: Check for empty connections before visiting
-    - **Control traversal flow**: Use conditions to avoid infinite loops
-    - **Report results**: Use exit abilities to summarize walker activities
-    - **Manage state**: Use walker properties to track progress and results
+- **Plan traversal depth**: Use depth limits to prevent infinite loops
+- **Cache expensive calculations**: Store results in walker state
+- **Use early returns**: Skip unnecessary processing with guards
+- **Implement backtracking**: Remove items from paths when backtracking
+- **Optimize filters**: Apply most selective filters first
+- **Consider performance**: Use indexed visits for better control over traversal order
 
 ## Key Takeaways
+---
+**Advanced Filtering:**
 
-!!! summary "What We've Learned"
-    **Walker System:**
+- **Multi-criteria queries**: Combine node properties, edge attributes, and relationships
+- **Complex conditions**: Use logical operators and nested filters
+- **Property-based selection**: Filter based on node and edge properties
+- **Relationship filtering**: Navigate specific types of connections
 
-    - **Mobile computation**: Walkers bring processing directly to data locations
-    - **State management**: Walkers carry their own state as they traverse
-    - **Traversal control**: Fine-grained control over movement patterns
-    - **Spawning mechanism**: Activate walkers at specific graph locations
+**Visit Patterns:**
 
-    **Ability System:**
+- **Traversal control**: Direct how walkers move through the graph
+- **Breadth vs depth**: Choose appropriate traversal strategy
+- **Priority-based visiting**: Use indexed visits for custom ordering
+- **Performance optimization**: Control traversal for better efficiency
 
-    - **Event-driven execution**: Abilities trigger automatically based on walker location
-    - **Entry/exit patterns**: React to walker arrival and departure events
-    - **Context awareness**: Abilities have access to current node (`here`) and walker state
-    - **Conditional execution**: Abilities can include logic to control when they execute
+**Advanced Techniques:**
 
-    **Traversal Patterns:**
+- **Smart visiting patterns**: Enable conditional and multi-path exploration
+- **Complex traversals**: Make advanced algorithms like recommendations simple
+- **Walker state management**: Enable backtracking and path discovery
+- **Performance considerations**: Optimize for large graph structures
 
-    - **Visit statements**: Direct walker movement to connected nodes
-    - **Filtering support**: Visit only nodes that match specific criteria
-    - **Flow control**: Use `disengage` to stop walker execution
-    - **Recursive traversal**: Walkers can spawn other walkers for complex patterns
+**Practical Applications:**
 
-    **Practical Applications:**
-
-    - **Data processing**: Process distributed data where it lives
-    - **Graph analysis**: Analyze relationships and connections
-    - **Message delivery**: Distribute information through networks
-    - **State propagation**: Update related nodes based on changes
+- **Social network analysis**: Find friends of friends and connection patterns
+- **Recommendation systems**: Discover related items through graph traversal
+- **Path finding**: Navigate through complex relationship networks
+- **Data analysis**: Extract insights from connected information
 
 !!! tip "Try It Yourself"
-    Master walkers and abilities by building:
-    - A message delivery system that traverses social networks
-    - An attendance checker that visits classrooms
-    - A family tree explorer that analyzes relationships
-    - A network analyzer that processes organizational structures
+    Master advanced operations by building:
+    - A recommendation engine using friend-of-friend patterns
+    - A family tree analyzer with complex relationship queries
+    - A social network explorer with priority-based traversal
+    - A pathfinding system using breadth-first search
 
-    Remember: Walkers bring computation to data - think about how your processing can move through your graph!
+    Remember: Advanced operations enable sophisticated graph algorithms with simple, readable code!
 
 ---
 
-*Walkers and abilities are now part of your toolkit. Let's master advanced graph operations and sophisticated traversal patterns!*
+*You've mastered advanced graph operations! Next, let's discover how walkers automatically become API endpoints.*
