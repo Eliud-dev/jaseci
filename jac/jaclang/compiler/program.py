@@ -26,6 +26,8 @@ from jaclang.compiler.passes.main import (
     SymTabBuildPass,
     SymTabLinkPass,
     Transform,
+    # TypeBinderPass,
+    # TypeCheckerPass,
 )
 from jaclang.compiler.passes.tool import (
     DocIRGenPass,
