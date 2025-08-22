@@ -413,13 +413,16 @@ class JacWalker:
                 if anchor not in wanch.ignores:
                     if isinstance(anchor, (NodeAnchor, EdgeAnchor)):
                         next.append(anchor)
+                        next.append((anchor,))
                     else:
                         raise ValueError("Anchor should be NodeAnchor or EdgeAnchor.")
             if insert_loc < -len(wanch.next):  # for out of index selection
                 insert_loc = 0
             elif insert_loc < 0:
                 insert_loc += len(wanch.next) + 1
-            wanch.next = wanch.next[:insert_loc] + next + wanch.next[insert_loc:]
+            wanch.next = (
+                wanch.next[: 2 * insert_loc] + next + wanch.next[2 * insert_loc :]
+            )
             return len(wanch.next) > before_len
         else:
             raise TypeError("Invalid walker object")
@@ -472,8 +475,10 @@ class JacWalker:
                 return warch
 
         while len(walker.next):
-            if current_loc := walker.next.pop(0).archetype:
+            current = walker.next.pop(0)
+            if isinstance(current, Anchor):
                 # walker ability with loc entry
+                current_loc = current.archetype
                 for i in warch._jac_entry_funcs_:
                     if (
                         i.trigger
@@ -505,7 +510,8 @@ class JacWalker:
                     if walker.disengaged:
                         return warch
 
-                # loc ability with walker exit
+            else:
+                current_loc = current[0].archetype
                 for i in current_loc._jac_exit_funcs_:
                     if (
                         i.trigger
@@ -536,6 +542,7 @@ class JacWalker:
                         i.func(warch, current_loc)
                     if walker.disengaged:
                         return warch
+
         # walker ability with any exit
         for i in warch._jac_exit_funcs_:
             if not i.trigger:
@@ -566,7 +573,8 @@ class JacWalker:
                 return warch
 
         while len(walker.next):
-            if current_loc := walker.next.pop(0).archetype:
+            if not isinstance(current := walker.next.pop(0), tuple):
+                current_loc = current.archetype
                 # walker ability with loc entry
                 for i in warch._jac_entry_funcs_:
                     if (
@@ -605,6 +613,8 @@ class JacWalker:
                     if walker.disengaged:
                         return warch
 
+            else:
+                current_loc = current[0].archetype
                 # loc ability with walker exit
                 for i in current_loc._jac_exit_funcs_:
                     if (
@@ -665,13 +675,12 @@ class JacWalker:
         ) -> NodeAnchor | EdgeAnchor:
             for i in items:
                 a = i.__jac__
-                (
+                if isinstance(a, (NodeAnchor, EdgeAnchor)):
                     walker.next.append(a)
-                    if isinstance(a, (NodeAnchor, EdgeAnchor))
-                    else None
-                )
+                    walker.next.append((a,))
                 if isinstance(a, EdgeAnchor) and a.target:
                     walker.next.append(a.target)
+                    walker.next.append((a.target,))
             return walker.next[0]
 
         def assign(
@@ -679,11 +688,11 @@ class JacWalker:
         ) -> NodeAnchor | EdgeAnchor:
             if isinstance(t, NodeArchetype):
                 node = t.__jac__
-                walker.next = [node]
+                walker.next = [node, (node,)]
                 return node
             elif isinstance(t, EdgeArchetype):
                 edge = t.__jac__
-                walker.next = [edge, edge.target]
+                walker.next = [edge, (edge,), edge.target, (edge.target,)]
                 return edge
             elif isinstance(t, list) and all(
                 isinstance(i, (NodeArchetype, EdgeArchetype)) for i in t

@@ -822,7 +822,7 @@ class JacLanguageTests(TestCase):
         # Define the new behavior to be added
         new_behavior = """
         # New behavior added during runtime
-        can end with `root exit {
+        can end with `root entry {
             "bar_walk has been updated with new behavior!" |> print;
             disengage;
             }
@@ -962,7 +962,7 @@ class JacLanguageTests(TestCase):
         self.assertIn("Entering at the beginning of walker:  Root()", stdout_value[0])
         self.assertIn("entry_count=1, exit_count=1", str(stdout_value[12]))
         self.assertIn(
-            "Exiting at the end of walker:  test_node(value=", stdout_value[11]
+            "Exiting at the end of walker:  test_node(value=9)", stdout_value[11]
         )
 
     def test_visit_order(self) -> None:
@@ -1002,9 +1002,11 @@ class JacLanguageTests(TestCase):
         sys.stdout = sys.__stdout__
         self.assertEqual(
             "walker entry\nwalker enter to root\n"
-            "a-1\na-2\na-3\na-4\na-5\na-6\n"
-            "b-1\nb-2\nb-3\nb-4\nb-5\nb-6\n"
-            "c-1\nc-2\nc-3\nc-4\nc-5\nc-6\n"
+            "a-1\na-2\na-3\n"
+            "a-4\na-5\na-6\n"   
+            "b-1\nb-2\nb-3\n"
+            "b-4\nb-5\nb-6\n"  
+            "c-1\nc-2\nc-3\nc-4\nc-5\nc-6\n"      
             "walker exit\n",
             captured_output.getvalue(),
         )
@@ -1465,3 +1467,23 @@ class JacLanguageTests(TestCase):
             self.assertIn("😀😍", result)
         finally:
             os.unlink(temp_path)
+
+    def test_ability_execution_order(self) -> None:
+        """Test the execution order of abilities."""
+        captured_output = io.StringIO()
+        sys.stdout = captured_output
+        Jac.jac_import("ability_execution_order", base_path=self.fixture_abs_path("./"))
+        sys.stdout = sys.__stdout__
+        stdout_value = captured_output.getvalue().split("\n")
+        self.assertIn("Entering root", stdout_value[0])
+        self.assertIn("Entering MyNode with value: 5", stdout_value[1])
+        self.assertIn("Entering MyNode with value: 15", stdout_value[2])
+        self.assertIn("Exiting MyNode with value: 15", stdout_value[3])
+        self.assertIn("Entering MyNode with value: 20", stdout_value[4])
+        self.assertIn("Exiting MyNode with value: 20", stdout_value[5])
+        self.assertIn("Exiting MyNode with value: 5", stdout_value[6])
+        self.assertIn("Entering MyNode with value: 10", stdout_value[7])
+        self.assertIn("Entering MyNode with value: 25", stdout_value[8])
+        self.assertIn("Exiting MyNode with value: 25", stdout_value[9])
+        self.assertIn("Exiting MyNode with value: 10", stdout_value[10])
+        self.assertIn("Exiting from root", stdout_value[11])
