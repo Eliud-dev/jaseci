@@ -1,4 +1,4 @@
-"""Jac Language Features."""
+"""Translation layer from jac syntax to granular operations while leveraging pluggy to have a overridable behavior."""
 
 from __future__ import annotations
 
@@ -74,7 +74,23 @@ P = ParamSpec("P")
 
 
 class ExecutionContext:
-    """Execution Context."""
+    """
+    Represents the runtime environment and state for a Jac program execution.
+
+    The ExecutionContext manages memory storage, key anchor nodes, and system root,
+    providing a consistent context for tracking and manipulating graph state
+    during program execution.
+
+    Key responsibilities:
+    - Initializes and maintains the system root anchor node (a unique global entry point).
+    - Loads and manages the current root state and anchors.
+    - Provides access to persistent memory through ShelfStorage.
+    - Handles cleanup and resource release via the close() method.
+    - Facilitates retrieval of important anchors like the system root and program root.
+
+    This context acts as a container for execution-specific data and facilitates
+    interaction with the Jac graph machine during runtime.
+    """
 
     def __init__(
         self,
@@ -109,7 +125,7 @@ class ExecutionContext:
         return default
 
     def set_entry_node(self, entry_node: str | None) -> None:
-        """Override entry."""
+        """Override entry node."""
         self.entry_node = self.init_anchor(entry_node, self.root_state)
 
     def close(self) -> None:
@@ -165,7 +181,7 @@ class JacAccessValidation:
     def perm_grant(
         archetype: Archetype, level: AccessLevel | int | str = AccessLevel.READ
     ) -> None:
-        """Allow everyone to access current Archetype."""
+        """Grant the specified access level to all users for the given Archetype."""
         anchor = archetype.__jac__
         level = AccessLevel.cast(level)
         if level != anchor.access.all:
@@ -173,14 +189,14 @@ class JacAccessValidation:
 
     @staticmethod
     def perm_revoke(archetype: Archetype) -> None:
-        """Disallow others to access current Archetype."""
+        """Revoke all access permissions on the given Archetype, effectively disallowing others."""
         anchor = archetype.__jac__
         if anchor.access.all > AccessLevel.NO_ACCESS:
             anchor.access.all = AccessLevel.NO_ACCESS
 
     @staticmethod
     def check_read_access(to: Anchor) -> bool:
-        """Read Access Validation."""
+        """Read Access Validation for anchor."""
         if not (
             access_level := JacMachineInterface.check_access_level(to)
             > AccessLevel.NO_ACCESS
@@ -193,7 +209,7 @@ class JacAccessValidation:
 
     @staticmethod
     def check_connect_access(to: Anchor) -> bool:
-        """Write Access Validation."""
+        """Connect Access Validation for anchor."""
         if not (
             access_level := JacMachineInterface.check_access_level(to)
             > AccessLevel.READ
@@ -206,7 +222,7 @@ class JacAccessValidation:
 
     @staticmethod
     def check_write_access(to: Anchor) -> bool:
-        """Write Access Validation."""
+        """Write Access Validation for anchor."""
         if not (
             access_level := JacMachineInterface.check_access_level(to)
             > AccessLevel.CONNECT
@@ -219,7 +235,7 @@ class JacAccessValidation:
 
     @staticmethod
     def check_access_level(to: Anchor, no_custom: bool = False) -> AccessLevel:
-        """Access validation."""
+        """Return the access level for given Anchor based on persistence, root ownership, and custom access rules."""
         if not to.persistent or to.hash == 0:
             return AccessLevel.WRITE
 
@@ -303,7 +319,7 @@ class JacNode:
         destination: DataSpatialDestination,
         from_visit: bool = False,
     ) -> list[EdgeArchetype | NodeArchetype]:
-        """Get edges connected to this node and the node."""
+        """Get edges connected to the origin node and the desitnation node."""
         loc: OrderedDict[
             Union[NodeAnchor, EdgeAnchor], Union[NodeArchetype, EdgeArchetype]
         ] = OrderedDict()
@@ -369,7 +385,7 @@ class JacNode:
 
     @staticmethod
     def remove_edge(node: NodeAnchor, edge: EdgeAnchor) -> None:
-        """Remove reference without checking sync status."""
+        """Remove an edge reference from a node's edge list without sync checks."""
         for idx, ed in enumerate(node.edges):
             if ed.id == edge.id:
                 node.edges.pop(idx)
@@ -381,13 +397,23 @@ class JacEdge:
 
     @staticmethod
     def detach(edge: EdgeAnchor) -> None:
-        """Detach edge from nodes."""
+        """Detach the edge from its source and target nodes."""
         JacMachineInterface.remove_edge(node=edge.source, edge=edge)
         JacMachineInterface.remove_edge(node=edge.target, edge=edge)
 
 
 class JacWalker:
-    """Jac Edge Operations."""
+    """
+    Manages the traversal and control flow of Jac walkers over graph structures.
+
+    A 'walker' represents a cursor or agent moving through nodes and edges in a Jac
+    program's graph. This class provides static methods to control walker behaviors such as:
+
+    - Visiting nodes or edges and updating the walker's path (`visit`).
+    - Spawning walker execution on specified graph locations (`spawn_call` and `async_spawn_call`).
+    - Starting or scheduling walker execution on given targets (`spawn`).
+    - Stopping or disengaging a walker (`disengage`).
+    """
 
     @staticmethod
     def visit(
@@ -459,7 +485,7 @@ class JacWalker:
         walker: WalkerAnchor,
         node: NodeAnchor | EdgeAnchor,
     ) -> WalkerArchetype:
-        """Jac's spawn operator feature."""
+        """Execute the walker’s traversal starting from the given node or edge."""
         warch = walker.archetype
         walker.path = []
         current_loc = node.archetype
@@ -551,7 +577,7 @@ class JacWalker:
         walker: WalkerAnchor,
         node: NodeAnchor | EdgeAnchor,
     ) -> WalkerArchetype:
-        """Jac's spawn operator feature."""
+        """Asynchronously execute the walker’s traversal starting from the given node or edge."""
         warch = walker.archetype
         walker.path = []
         current_loc = node.archetype
@@ -658,7 +684,7 @@ class JacWalker:
     def spawn(
         op1: Archetype | list[Archetype], op2: Archetype | list[Archetype]
     ) -> Union[WalkerArchetype, Coroutine]:
-        """Jac's spawn operator feature."""
+        """Schedule the walker to traverse one or more target archetypes without immediate execution."""
 
         def collect_targets(
             walker: WalkerAnchor, items: list[Archetype]
@@ -714,7 +740,7 @@ class JacWalker:
 
 
 class JacClassReferences:
-    """Default Classes References."""
+    """Jac Default Classes References."""
 
     TYPE_CHECKING: bool = TYPE_CHECKING
     EdgeDir: TypeAlias = EdgeDir
@@ -843,7 +869,12 @@ class JacCmd:
 
 
 class JacBasics:
-    """Jac Feature."""
+    """
+    Core utility class providing basic operations for managing Jac execution context and graph lifecycle.
+
+    This class includes methods to setup references, access and modify the current
+    execution context, and reset or purge parts of the Jac object graph.
+    """
 
     @staticmethod
     def setup() -> None:
@@ -862,6 +893,11 @@ class JacBasics:
 
         mem = JacMachineInterface.get_context().mem
         mem.commit(anchor)
+
+    @staticmethod
+    def set_context(context: ExecutionContext) -> None:
+        """Set the context for the machine."""
+        JacMachine.exec_ctx = context
 
     @staticmethod
     def reset_graph(root: Optional[Root] = None) -> int:
@@ -930,7 +966,7 @@ class JacBasics:
     def impl_patch_filename(
         file_loc: str,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
-        """Update impl file location."""
+        """Override a function’s filename in tracebacks with a custom path using a decorator."""
 
         def decorator(func: Callable[P, T]) -> Callable[P, T]:
             try:
@@ -972,7 +1008,11 @@ class JacBasics:
         items: Optional[dict[str, Union[str, Optional[str]]]] = None,
         reload_module: Optional[bool] = False,
     ) -> tuple[types.ModuleType, ...]:
-        """Core Import Process."""
+        """Dynamically import a Jac or Python module.
+
+        This function allows dynamic loading of modules with enhanced flexibility, including the ability to import
+        specific members, rename imports, import entire modules, and force reloads.
+        """
         from jaclang.runtimelib.importer import (
             ImportPathSpec,
             JacImporter,
@@ -1108,7 +1148,7 @@ class JacBasics:
     ) -> (
         list[NodeArchetype] | list[EdgeArchetype] | list[NodeArchetype | EdgeArchetype]
     ):
-        """Jac's apply_dir stmt feature."""
+        """Retrieve node and edge references via a DataSpatialPath."""
         if not isinstance(path, DataSpatialPath):
             path = DataSpatialPath(path, [DataSpatialDestination(EdgeDir.OUT)])
 
@@ -1147,7 +1187,12 @@ class JacBasics:
         conn_assign: tuple[tuple, tuple] | None = None,
         edges_only: bool = False,
     ) -> list[NodeArchetype] | list[EdgeArchetype]:
-        """Jac's connect operator feature."""
+        """Jac's connect operator feature.
+
+        Connect nodes using Jac's connect operator feature.Establishes edges between the provided
+        left and right nodes, optionally using a specified edge archetype, directionality,
+        connection assignments, or returning edges only.
+        """
         left = [left] if isinstance(left, NodeArchetype) else left
         right = [right] if isinstance(right, NodeArchetype) else right
         edges = []
@@ -1242,7 +1287,7 @@ class JacBasics:
         conn_type: Optional[Type[EdgeArchetype] | EdgeArchetype],
         conn_assign: Optional[tuple[tuple, tuple]],
     ) -> Callable[[NodeAnchor, NodeAnchor], EdgeArchetype]:
-        """Jac's root getter."""
+        """Build and connect an edge between two nodes."""
         ct = conn_type if conn_type else GenericEdge
 
         def builder(source: NodeAnchor, target: NodeAnchor) -> EdgeArchetype:
@@ -1273,7 +1318,7 @@ class JacBasics:
     def save(
         obj: Archetype | Anchor,
     ) -> None:
-        """Destroy object."""
+        """Save an Archetype or Anchor object into the current execution context memory."""
         anchor = obj.__jac__ if isinstance(obj, Archetype) else obj
 
         jctx = JacMachineInterface.get_context()
@@ -1299,7 +1344,12 @@ class JacBasics:
 
     @staticmethod
     def destroy(objs: Archetype | Anchor | list[Archetype | Anchor]) -> None:
-        """Destroy multiple objects passed in a tuple or list."""
+        """Destroy one or more Archetype or Anchor objects in a tuple or list.
+
+            This method accepts a single object or a list of objects, and performs cleanup
+        depending on whether the object is a NodeAnchor or EdgeAnchor. For nodes,
+        all connected edges are also destroyed. For edges, they are detached first.
+        """
         obj_list = objs if isinstance(objs, list) else [objs]
         for obj in obj_list:
             if not isinstance(obj, (Archetype, Anchor)):
@@ -1332,7 +1382,7 @@ class JacBasics:
 
     @staticmethod
     def sem(semstr: str, inner_semstr: dict[str, str]) -> Callable:
-        """Attach the semstring to the given object."""
+        """Attach the semstring to the given object with this decorator."""
 
         def decorator(obj: object) -> object:
             setattr(obj, "_jac_semstr", semstr)  # noqa:B010
@@ -1467,7 +1517,13 @@ class JacUtils:
         module_name: str,
         items: Optional[dict[str, Union[str, Optional[str]]]],
     ) -> tuple[types.ModuleType, ...]:
-        """Reimport the module."""
+        """Reload and update a previously loaded Jac module, optionally updating specified items in place.
+
+        This method attempts to reload the module identified by `module_name` using
+        the JacImporter, then updates attributes specified in `items` within the existing
+        loaded module to reflect the latest definitions. This enables dynamic hot-reloading
+        of module contents without fully replacing the module reference.
+        """
         from .importer import JacImporter, ImportPathSpec
 
         if module_name in JacMachine.loaded_modules:
@@ -1566,7 +1622,7 @@ class JacMachineInterface(
     JacBasics,
     JacUtils,
 ):
-    """Jac Feature."""
+    """Interface class that joins all the individual classes."""
 
 
 def generate_plugin_helpers(
@@ -1692,11 +1748,6 @@ class JacMachine(JacMachineInterface):
         JacMachine.base_path_dir = (
             base_path if os.path.isdir(base_path) else os.path.dirname(base_path)
         )
-
-    @staticmethod
-    def set_context(context: ExecutionContext) -> None:
-        """Set the context for the machine."""
-        JacMachine.exec_ctx = context
 
     @staticmethod
     def reset_machine() -> None:
