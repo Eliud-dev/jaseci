@@ -657,7 +657,7 @@ with entry { # Generate random points
     {
         tagline: "Programming Abstractions for AI",
         summary: `Using "by" keyword to seamlessly integrate models into your development. No need for prompt engineering or interpret model outputs`,
-        filename: "ai_sentiment_analysis.jac",
+        filename: "translator.jac",
         code: `
 # AI Integration with byLLM - No Prompt Engineering Required! 🤖
 
@@ -666,29 +666,17 @@ import from byllm { Model }
 # Initialize AI model
 glob llm = Model(model_name="gpt-4o");
 
-# Define AI-powered functions with just signatures!
-def translate(text: str, target_language: str) -> str by llm();
-
-def analyze_sentiment(text: str) -> str by llm(method='Reason');
+# 🎯 Zero Prompt Engineering: Just define what you want, AI figures out HOW!
+def translate_to_spanish(text: str) -> str by llm();   # AI auto-generates: "translate {text} to Spanish"
 
 with entry {
-    customer_feedback = "I'm really disappointed with the product quality.";
-
-    # AI reasons through sentiment analysis step-by-step
-    sentiment = analyze_sentiment(customer_feedback);
-    print(f"Customer sentiment: {sentiment}");
-
-    # Translate the sentiment analysis to Spanish
-    translated = translate(sentiment, "Spanish");
-    print(f"Translated result: {translated}");
+    result = translate_to_spanish("Hello");
+    print(result);   # Expected: "Hola"
 }
 `,
         codeLang: "python",
-        output: `
-Customer sentiment: Negative. The customer expresses disappointment with product quality, which clearly indicates dissatisfaction.
-Translated result: Negativo. El cliente expresa decepción con la calidad del producto, lo que indica claramente insatisfacción.
-    `,
-        link: "https://www.jac-lang.org/learn/jac-byllm/with_llm/"
+        output: `Hola`,
+        link: "https://www.jac-lang.org/learn/jac-mtllm/with_llm/"
     },
     {
         tagline: "An Agentic Programming Model",
