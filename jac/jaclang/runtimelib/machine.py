@@ -30,7 +30,7 @@ from typing import (
 )
 from uuid import UUID
 
-
+from jaclang.compiler import unitree as ast
 from jaclang.compiler.constant import Constants as Con, EdgeDir, colors
 from jaclang.compiler.program import JacProgram
 from jaclang.runtimelib.archetype import (
@@ -54,12 +54,41 @@ from jaclang.runtimelib.constructs import (
     WalkerAnchor,
     WalkerArchetype,
 )
+from jaclang.runtimelib.jacpim_ctx import JacPIMCtxMgr
+from jaclang.runtimelib.temporal_trace_graph.access_pattern import (
+    get_access_pattern,
+    get_access_pattern_single_walker,
+    get_paths_from_ttg,
+)
+from jaclang.runtimelib.data_mapper.perf_measure import print_performance_info
+from jaclang.runtimelib.temporal_trace_graph.plot import plot_and_save
+from jaclang.runtimelib.data_mapper.partitioner import (
+    DPU_NUM,
+    random_partition,
+    round_robin_partition,
+)
+from jaclang.runtimelib.data_mapper.size_calc import calculate_size
 from jaclang.runtimelib.memory import Memory, Shelf, ShelfStorage
+from jaclang.runtimelib.simulation.dpu_mem_layout import (
+    get_all_memory_contexts,
+    get_memory_context,
+)
+from jaclang.runtimelib.simulation.run_sim import (
+    context_gen,
+    get_node_types,
+    uPIMulator,
+    save_result_sum,
+)
+from jaclang.runtimelib.simulation.task import Task
+from jaclang.runtimelib.simulation.upmem_codegen import gen_code
 from jaclang.runtimelib.utils import (
     all_issubclass,
     traverse_graph,
 )
 from jaclang.utils import infer_language
+
+import networkx as nx
+
 
 import pluggy
 
@@ -415,6 +444,7 @@ class JacWalker:
                         next.append(anchor)
                     else:
                         raise ValueError("Anchor should be NodeAnchor or EdgeAnchor.")
+            wanch.set_trace.append(set(next))
             if insert_loc < -len(wanch.next):  # for out of index selection
                 insert_loc = 0
             elif insert_loc < 0:
@@ -458,22 +488,66 @@ class JacWalker:
     def spawn_call(
         walker: WalkerAnchor,
         node: NodeAnchor | EdgeAnchor,
+        task_dependency: int | None = None
     ) -> WalkerArchetype:
         """Jac's spawn operator feature."""
+        print("SPAWNING")
+        print(f"DEBUG: spawn_call started with walker {walker.archetype} on node {node.archetype}, task_dependency: {task_dependency}")
         warch = walker.archetype
         walker.path = []
         current_loc = node.archetype
+        if isinstance(current_loc, EdgeArchetype):
+            walker.set_trace.append({current_loc.__jac__.target})
+        elif isinstance(current_loc, NodeArchetype):
+            walker.set_trace.append({current_loc.__jac__})
 
+        if isinstance(current_loc, EdgeArchetype):
+            start_node = current_loc.__jac__.target
+        else:
+            start_node = current_loc.__jac__
+        # JacPIM.networkx_gen_png(graph)
+        # print(mem_ctxs)
         # walker ability on any entry
         for i in warch._jac_entry_funcs_:
             if not i.trigger:
                 i.func(warch, current_loc)
             if walker.disengaged:
                 return warch
-
+        current_task: Task | None = None
         while len(walker.next):
             if current_loc := walker.next.pop(0).archetype:
+                # Push the node into walker trace
+                if isinstance(current_loc, EdgeArchetype):
+                    walker.trace.append(current_loc.__jac__.target)
+                elif isinstance(current_loc, NodeArchetype):
+                    walker.trace.append(current_loc.__jac__)
                 # walker ability with loc entry
+                current_node: NodeAnchor = (
+                    current_loc.__jac__
+                    if isinstance(current_loc, NodeArchetype)
+                    else current_loc.__jac__.target
+                )
+                current_node_id = JacPIMCtxMgr.get_ctx().all_nodes.index(current_node)
+                current_dpu_id = JacPIMCtxMgr.get_ctx().mapping[current_node_id]
+                JacPIMCtxMgr.get_ctx().mem_ctxs[current_dpu_id].download_walkers({0: warch.get_byte_stream()})
+                if current_task is None:
+                    current_task = Task(
+                        dpu_id=current_dpu_id,
+                        start_mem_ctx=JacPIMCtxMgr.get_ctx().mem_ctxs[current_dpu_id],
+                    )
+                    JacPIMCtxMgr.get_ctx().task_manager.add_task(current_task, dependency_task_id=task_dependency)
+                    walker.current_task_id = current_task.task_id
+                elif current_task.dpu_id != current_dpu_id:
+                    # current_task.save()
+                    current_task = Task(
+                        dpu_id=current_dpu_id,
+                        start_mem_ctx=JacPIMCtxMgr.get_ctx().mem_ctxs[current_dpu_id],
+                    )
+                    JacPIMCtxMgr.get_ctx().task_manager.add_task(current_task, dependency_task_id=task_dependency)
+                    walker.current_task_id = current_task.task_id
+                    task_dependency = walker.current_task_id
+                current_task.add_node(current_node_id)
+
                 for i in warch._jac_entry_funcs_:
                     if (
                         i.trigger
@@ -483,6 +557,7 @@ class JacWalker:
                         )
                         and isinstance(current_loc, i.trigger)
                     ):
+                        print(f"DEBUG: Executing walker entry function {i.func.__name__} on {current_loc}")
                         i.func(warch, current_loc)
                     if walker.disengaged:
                         return warch
@@ -490,6 +565,7 @@ class JacWalker:
                 # loc ability with any entry
                 for i in current_loc._jac_entry_funcs_:
                     if not i.trigger:
+                        print(f"DEBUG: Executing location entry function {i.func.__name__} on {current_loc}")
                         i.func(current_loc, warch)
                     if walker.disengaged:
                         return warch
@@ -536,6 +612,7 @@ class JacWalker:
                         i.func(warch, current_loc)
                     if walker.disengaged:
                         return warch
+                JacPIMCtxMgr.get_ctx().mem_ctxs[current_dpu_id].change_walker_value(0, walker)
         # walker ability with any exit
         for i in warch._jac_exit_funcs_:
             if not i.trigger:
@@ -543,6 +620,12 @@ class JacWalker:
             if walker.disengaged:
                 return warch
 
+        if current_task != None:
+            # Only add task if it hasn't been added already
+            if current_task.task_id not in JacPIMCtxMgr.get_ctx().task_manager.tasks:
+                # tasks.append(current_task)
+                JacPIMCtxMgr.get_ctx().task_manager.add_task(current_task)
+            # current_task.save()
         walker.ignores = []
         return warch
 
@@ -656,9 +739,11 @@ class JacWalker:
 
     @staticmethod
     def spawn(
-        op1: Archetype | list[Archetype], op2: Archetype | list[Archetype]
+        op1: Archetype | list[Archetype], op2: Archetype | list[Archetype], task_dependency: int | None = None
     ) -> Union[WalkerArchetype, Coroutine]:
         """Jac's spawn operator feature."""
+        print(f"DEBUG: spawn called with op1 {op1} and op2 {op2}, task_dependency: {task_dependency}")
+
 
         def collect_targets(
             walker: WalkerAnchor, items: list[Archetype]
@@ -698,13 +783,14 @@ class JacWalker:
             warch, targ = op2, op1
         else:
             raise TypeError("Invalid walker object")
+        # node.spawned_walker_archetypes.append(walker.archetype)
 
         walker: WalkerAnchor = warch.__jac__
         loc: NodeAnchor | EdgeAnchor = assign(walker, targ)
 
         if warch.__jac_async__:
             return JacMachineInterface.async_spawn_call(walker=walker, node=loc)
-        return JacMachineInterface.spawn_call(walker=walker, node=loc)
+        return JacMachineInterface.spawn_call(walker=walker, node=loc, task_dependency=task_dependency)
 
     @staticmethod
     def disengage(walker: WalkerArchetype) -> bool:
@@ -1557,6 +1643,188 @@ class JacUtils:
         return future.result()
 
 
+class JacPIM:
+    """Jac PIM implementation."""
+    par_walkers: list[Future] = []
+
+    @staticmethod
+    def get_walker_code(walker: WalkerAnchor) -> ast.Archetype:
+        """Get the walker type code from walker instance."""
+        for walker_code in JacMachine.program.mod.get_all_sub_nodes(ast.Archetype):
+            if walker_code.get_all_sub_nodes(ast.Name)[0].value == JacPIM._extract_name(
+                walker.archetype
+            ):
+                return walker_code
+        raise ValueError(f"Walker code for {walker.archetype} not found in program.")
+
+    @staticmethod
+    def networkx_gen_png(network: nx.DiGraph) -> str:
+        """Generate the networkx png."""
+        import matplotlib.pyplot as plt
+        import os
+
+        # Create a directory for the output if it doesn't exist
+        output_dir = "output"
+        if not os.path.exists(output_dir):
+            os.makedirs(output_dir)
+
+        filename = os.path.join(output_dir, "graph.png")
+
+        # Draw the graph with enhanced annotations
+        plt.figure(figsize=(15, 15))
+        pos = nx.spring_layout(network, k=3, iterations=50)
+
+        nx.draw(
+            network,
+            pos,
+        )
+
+        # Add a legend
+        plt.title("Jac Graph Visualization", fontsize=16, fontweight="bold")
+
+        # Save the figure
+        plt.savefig(filename, dpi=300, bbox_inches="tight")
+        plt.close()
+
+        return filename
+
+    @staticmethod
+    def _get_graph_nodes_and_edges() -> tuple[list[NodeAnchor], list[EdgeAnchor]]:
+        jctx = JacMachine.get_context()
+        all_nodes = [
+            node
+            for node in jctx.mem.__mem__.values()
+            if isinstance(node, NodeAnchor)
+            and JacPIM._extract_name(node.archetype) != "Root"
+        ]
+        all_edges = [
+            edge
+            for edge in jctx.mem.__mem__.values()
+            if isinstance(edge, EdgeAnchor)
+            and JacPIM._extract_name(edge.target.archetype) != "Root"
+            and JacPIM._extract_name(edge.source.archetype) != "Root"
+        ]
+        return all_nodes, all_edges
+
+    @staticmethod
+    def _extract_name(input: Archetype) -> str:
+        return str(input).split("(")[0]
+
+    @staticmethod
+    def get_networkx(
+        all_nodes: list[NodeAnchor], all_edges: list[EdgeAnchor]
+    ) -> nx.DiGraph:
+        """Get the networkx graph for the Jac Input data Graph."""
+        import matplotlib.pyplot as plt
+
+        graph = nx.DiGraph()
+
+        for idx, node_anchor in enumerate(all_nodes):
+            # Add node with detailed annotations
+            graph.add_node(
+                idx,
+                node_type=JacPIM._extract_name(node_anchor.archetype),
+                node_id=getattr(node_anchor.archetype, "id", None),
+                node_size=calculate_size(node_anchor.archetype),
+            )
+
+        # Assign colors by node_type
+        node_types = nx.get_node_attributes(graph, "node_type")
+        unique_types = sorted(set(node_types.values()))
+        cmap = plt.get_cmap("tab10")
+        color_map = {t: cmap(i) for i, t in enumerate(unique_types)}
+
+        # Store color in node attribute
+        for idx, node in enumerate(graph.nodes()):
+            graph.nodes[node]["color"] = color_map[graph.nodes[node]["node_type"]]
+            graph.nodes[node]["is_starting_node"] = (
+                len(all_nodes[idx].spawned_walker_archetypes)
+            ) > 0
+
+        for _idx, edge_anchor in enumerate(all_edges):
+            graph.add_edge(
+                all_nodes.index(edge_anchor.source),
+                all_nodes.index(edge_anchor.target),
+                edge_type=JacPIM._extract_name(edge_anchor.archetype),
+            )
+
+        return graph
+
+    @staticmethod
+    def gen_walker_trace_graph(
+        all_nodes: list[NodeAnchor],
+        original_graph: nx.DiGraph,
+        walker: WalkerAnchor,
+    ) -> nx.DiGraph:
+        """Generate a graph for the walker actual trace."""
+        graph = original_graph.copy()
+        graph.clear_edges()
+        edges = [
+            (all_nodes.index(walker.trace[i]), all_nodes.index(walker.trace[i + 1]))
+            for i in range(len(walker.trace) - 1)
+        ]
+        for idx, (from_node, to_node) in enumerate(edges):
+            attr = graph.get_edge_data(from_node, to_node)
+            if attr is None:
+                attr = {"label": []}
+            label = attr.get("label", [])
+            label.append(idx)
+            graph.add_edge(from_node, to_node, label=label)
+        return graph
+    
+    @classmethod
+    def par_visit(cls, old_walker: WalkerArchetype, new_walker: WalkerArchetype, destinations: list[EdgeArchetype]):
+        # Capture the original task ID before spawning to ensure all spawned walkers depend on the same task
+        # This is important because current_task_id gets updated during spawn, creating unintended sequential dependencies
+        original_task_id = old_walker.__jac__.current_task_id
+        print(f"DEBUG par_visit: Starting with original_task_id={original_task_id}")
+        for i, destination in enumerate(destinations):
+            # Use the walker anchor directly, but get the destination's anchor
+            current_task_id_before = old_walker.__jac__.current_task_id
+            print(f"DEBUG par_visit: Before spawn {i}, original_task_id={original_task_id}, current_task_id={current_task_id_before}")
+            
+            # future = JacMachine.thread_run(lambda da=dest_anchor: JacMachine.spawn_call(walker.__jac__, da))
+            print(f"DEBUG par_visit: Spawning walker {new_walker} to destination {destination}, task_dependency={original_task_id}")
+            JacMachine.spawn(new_walker, destination, task_dependency=original_task_id)
+            
+            current_task_id_after = old_walker.__jac__.current_task_id
+            print(f"DEBUG par_visit: After spawn {i}, current_task_id={current_task_id_after}")
+            # print(f"DEBUG: Thread {i} started, future: {future}")
+            # cls.par_walkers.append(future)
+            # Wait for the thread to complete to see the output
+            # result = JacMachine.thread_wait(future)
+            # print(f"DEBUG: Thread {i} completed, result: {result}")
+    @staticmethod
+    def start(walker: WalkerArchetype, start_node: NodeArchetype) -> None:
+        all_nodes, all_edges = JacPIM._get_graph_nodes_and_edges()
+        print(type(start_node))
+        start_node_anchor: NodeAnchor = start_node.__jac__
+        walker_anchor: WalkerAnchor = walker.__jac__
+        node_idx = all_nodes.index(start_node_anchor)
+        graph = JacPIM.get_networkx(all_nodes, all_edges)
+        walker_code = JacPIM.get_walker_code(walker_anchor)
+        JacPIMCtxMgr.create_ctx(all_nodes, all_edges, start_node_anchor, graph, walker_code)
+    
+    @staticmethod
+    def end(walker: WalkerArchetype) -> None:
+        ctx = JacPIMCtxMgr.get_ctx()
+        ctx.task_manager.schedule_all_tasks()
+        print(ctx.task_manager.get_scheduling_plan())
+
+        # trace = [all_nodes.index(node) for node in walker.trace]
+        # # with open("task.c", "w") as file:
+        # #     file.write(gen_code(context_gen(tasks, all_nodes, walker)))
+        if os.environ.get("RUN_SIM") == "1":
+            upimulator = uPIMulator(20)
+            upimulator.run_sims(ctx.task_manager, ctx.all_nodes, walker.__jac__)
+            sim_result_sum = save_result_sum(upimulator.get_results())
+            print(f"Simulation result summary: {sim_result_sum}")
+        # print_performance_info(graph, JacPIMCtxMgr.get_ctx().mapping, walker, walker_code, trace)
+        # print(f"DEBUG: spawn_call completed for walker {walker.archetype}")
+    
+    
+
+
 class JacMachineInterface(
     JacClassReferences,
     JacAccessValidation,
@@ -1567,6 +1835,7 @@ class JacMachineInterface(
     JacCmd,
     JacBasics,
     JacUtils,
+    JacPIM,
 ):
     """Jac Feature."""
 

@@ -65,3 +65,11 @@ mydatabase/
 *.dir
 *.log
 .env
+env
+
+*.png
+*.dot
+snap_data
+
+task.c
+*.bin

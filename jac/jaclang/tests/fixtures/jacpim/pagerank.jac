@@ -1,0 +1,89 @@
+
+import random;
+import from analytical.data_prep {download_and_cache, get_subgraph}
+import os;
+import struct;
+import from jaclang.runtimelib.machine {JacMachine}
+
+node Page {
+  has id: int;
+  has score: float = 0;
+  has new_score: float = 0;
+  def get_byte_stream() {
+    return struct.pack("<qdd", self.id, self.score, self.new_score);
+  }
+  static def get_type_def() {
+    return "int id; float score; float new_score;";
+  }
+}
+
+edge HyperLink {}
+
+walker PageRank{
+  has collected_score_8: float | None = None;
+  can run with Page entry  {
+    print(f"visit ID {here.id}");
+    if (self.collected_score_8 is None) {
+      if (len([->:HyperLink:->]) == 0) {
+        return;
+      }
+      self.collected_score_8 = here.score / len([->:HyperLink:->]);
+      visit [->:HyperLink:->];
+    } else {
+      here.new_score += self.collected_score_8;
+    }
+  }
+  def get_type_def() {
+    return "float collected_score_8;";
+  }
+  def get_byte_stream() {
+    if self.collected_score_8 is None {
+
+      return struct.pack("<d", -1.0);
+    }
+    else {
+
+      return struct.pack("<d", self.collected_score_8);
+    }
+  }
+  def get_impl_run_on_Page() {
+    # Use node pointer here to access node (here) attributes
+    # Use walker pointer here to access walker (self) attributes
+    # No need to printf
+    return """
+    if (walker->collected_score_8 < 0) {
+     walker->collected_score_8 = node->score / 100;
+      for (int i = 0; i < 100; i++) {
+        push_new_element_to_container(0);
+      }
+    } else {
+      node->new_score += walker->collected_score_8;
+    }
+    """;
+}
+}
+
+with entry {
+  
+  nodes = [];
+  NODE_NUM = 512;
+  for i in range(NODE_NUM) {
+    nodes.append(Page(id = i));
+    root ++> nodes[i];
+  }
+
+  for i in range(NODE_NUM) {
+    for j in range(NODE_NUM) {
+      if (i == j) {
+        continue;
+      }
+      if ((random.uniform(0, 1)) <= 0.5){
+        nodes[i] +>:HyperLink:+> nodes[j];
+      }
+    }
+  }
+  wlk = PageRank();
+  JacMachine.start(wlk, nodes[0]);
+  wlk = nodes[0] spawn wlk;
+  JacMachine.end();
+}

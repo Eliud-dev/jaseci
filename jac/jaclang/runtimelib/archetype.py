@@ -303,6 +303,7 @@ class NodeAnchor(Anchor):
 
     archetype: NodeArchetype
     edges: list[EdgeAnchor]
+    spawned_walker_archetypes: list[WalkerArchetype]
 
     def __getstate__(self) -> dict[str, object]:
         """Serialize Node Anchor."""
@@ -346,7 +347,10 @@ class WalkerAnchor(Anchor):
     archetype: WalkerArchetype
     path: list[NodeAnchor] = field(default_factory=list)
     next: list[NodeAnchor | EdgeAnchor] = field(default_factory=list)
+    trace: list[NodeAnchor] = field(default_factory=list)
+    set_trace: list[set[NodeAnchor]] = field(default_factory=list)
     ignores: list[NodeAnchor] = field(default_factory=list)
+    current_task_id: int | None = None
     disengaged: bool = False
 
 
@@ -393,7 +397,7 @@ class NodeArchetype(Archetype):
     @cached_property
     def __jac__(self) -> NodeAnchor:
         """Create default anchor."""
-        return NodeAnchor(archetype=self, edges=[])
+        return NodeAnchor(archetype=self, edges=[], spawned_walker_archetypes=[])
 
 
 class EdgeArchetype(Archetype):
@@ -446,7 +450,9 @@ class Root(NodeArchetype):
     @cached_property
     def __jac__(self) -> NodeAnchor:
         """Create default anchor."""
-        return NodeAnchor(archetype=self, persistent=True, edges=[])
+        return NodeAnchor(
+            archetype=self, persistent=True, edges=[], spawned_walker_archetypes=[]
+        )
 
     def __repr__(self) -> str:
         """Override repr for archetype."""
