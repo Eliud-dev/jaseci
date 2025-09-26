@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from jaclang.compiler.program import JacProgram
 
 from . import operations
-from .type_utils import ClassMember, compute_mro_linearization
+from . import type_utils
 from .types import TypeBase
 
 # The callback type definition for the diagnostic messages.
@@ -275,7 +275,8 @@ class TypeEvaluator:
             flags=types.TypeFlags.Instantiable,
         )
 
-        compute_mro_linearization(cls_type)
+        # Compute the MRO for the class.
+        type_utils.compute_mro_linearization(cls_type)
 
         # Cache the type, pyright is doing invalidateTypeCacheIfCanceled()
         # we're not doing that any time sooner.
@@ -300,7 +301,7 @@ class TypeEvaluator:
             return_type = types.UnknownType()
 
         parameters: list[types.Parameter] = []
-        for param in node.signature.get_parameters():
+        for idx, param in enumerate(node.signature.get_parameters()):
             # TODO: Set parameter category for *args, and **kwargs
             param_type: TypeBase | None = None
             if param.type_tag:
@@ -311,6 +312,8 @@ class TypeEvaluator:
                     name=param.name.value,
                     category=types.ParameterCategory.Positional,
                     param_type=param_type,
+                    default_value=param.value,
+                    is_self=(idx == 0 and self._is_expr_self(param.name)),
                 )
             )
 
@@ -574,11 +577,7 @@ class TypeEvaluator:
                 # NOTE: For self's type pyright is getting the first parameter of a method and
                 # the name can be anything not just self, however we don't have the first parameter
                 # and self is a keyword, we need to do it in this way.
-                if (
-                    (expr.name == Tok.KW_SELF.value)
-                    and (fn := self._get_enclosing_method(expr))
-                    and (not fn.is_static)
-                ):
+                if self._is_expr_self(expr):
                     return self._get_type_of_self(expr)
 
                 if symbol := expr.sym_tab.lookup(expr.value, deep=True):
@@ -591,6 +590,17 @@ class TypeEvaluator:
     # -----------------------------------------------------------------------------
     # Helper functions
     # -----------------------------------------------------------------------------
+
+    def _is_expr_self(self, expr: uni.Expr) -> bool:
+        """Check if the expression is Name that is 'self' and in the method context."""
+        if (
+            isinstance(expr, uni.Name)
+            and (expr.name == Tok.KW_SELF.value)
+            and (fn := self._get_enclosing_method(expr))
+            and (not fn.is_static)
+        ):
+            return True
+        return False
 
     def _get_enclosing_function(self, node: uni.UniNode) -> uni.Ability | None:
         """Get the enclosing function (ability) of the given node."""
@@ -633,7 +643,7 @@ class TypeEvaluator:
 
     def _lookup_class_member(
         self, base_type: types.ClassType, member: str
-    ) -> ClassMember | None:
+    ) -> type_utils.ClassMember | None:
         """Lookup the class member type."""
         assert self.prefetch.int_class is not None
         # FIXME: Pyright's way: Implement class member iterator (based on mro and the multiple inheritance)
@@ -643,12 +653,12 @@ class TypeEvaluator:
         # be done in a future PR.
         for cls in base_type.shared.mro:
             if sym := cls.lookup_member_symbol(member):
-                return ClassMember(sym, cls)
+                return type_utils.ClassMember(sym, cls)
         return None
 
     def _lookup_object_member(
         self, base_type: types.ClassType, member: str
-    ) -> ClassMember | None:
+    ) -> type_utils.ClassMember | None:
         """Lookup the object member type."""
         assert self.prefetch.int_class is not None
         if base_type.is_class_instance():
@@ -673,18 +683,27 @@ class TypeEvaluator:
         # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
         # FIXME: This is a ad-hoc implementation to make it work for now. !
         # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-        for idx, param in enumerate(func_type.parameters):
-            if idx < len(expr.params):
-                arg = expr.params[idx]
-                arg_expr = arg.value if isinstance(arg, uni.KWPair) else arg
-                arg_params[arg_expr] = param
-            else:
-                argument_errors = True
-                self.add_diagnostic(expr, "Too few positional arguments", warning=True)
-                break
 
-        if len(func_type.parameters) < len(expr.params):
+        params_to_match = func_type.parameters.copy()
+
+        # Skip `self` for method calls.
+        if len(func_type.parameters) >= 1 and func_type.parameters[0].is_self:
+            params_to_match.pop(0)
+
+        # Match arguments to parameters based on position.
+        for idx, param in enumerate(params_to_match):
+            if idx >= len(expr.params):
+                break
+            arg = expr.params[idx]
+            arg_expr = arg.value if isinstance(arg, uni.KWPair) else arg
+            arg_params[arg_expr] = param
+
+        # Check arity
+        if type_utils.max_args_count(params_to_match) < len(expr.params):
             self.add_diagnostic(expr, "Too many positional arguments", warning=True)
+            argument_errors = True
+        elif type_utils.min_args_count(params_to_match) > len(expr.params):
+            self.add_diagnostic(expr, "Too few positional arguments", warning=True)
             argument_errors = True
 
         return MatchArgsToParamsResult(
